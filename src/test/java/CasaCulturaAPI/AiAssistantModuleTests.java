@@ -10,12 +10,17 @@ import CasaCulturaAPI.feature.ai.service.AiIntentRouter;
 import CasaCulturaAPI.feature.alumnos.repository.AlumnoRepository;
 import CasaCulturaAPI.feature.auth.repository.RolRepository;
 import CasaCulturaAPI.feature.auth.repository.UsuarioRepository;
+import CasaCulturaAPI.feature.catalogo.repository.CategoriaEdadRepository;
+import CasaCulturaAPI.feature.catalogo.repository.CursoRepository;
+import CasaCulturaAPI.feature.catalogo.repository.GrupoRepository;
+import CasaCulturaAPI.feature.catalogo.repository.OfertaCursoRepository;
 import CasaCulturaAPI.feature.docentes.repository.DocenteRepository;
 import CasaCulturaAPI.shared.entity.*;
 import CasaCulturaAPI.shared.repository.PersonaRepository;
 import CasaCulturaAPI.util.CredentialHash;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -32,11 +37,18 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.client.RestClient;
 
+import java.io.OutputStream;
+import java.math.BigDecimal;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.*;
@@ -59,6 +71,10 @@ class AiAssistantModuleTests {
     @Autowired private RolRepository rolRepository;
     @Autowired private AlumnoRepository alumnoRepository;
     @Autowired private DocenteRepository docenteRepository;
+    @Autowired private CursoRepository cursoRepository;
+    @Autowired private OfertaCursoRepository ofertaCursoRepository;
+    @Autowired private GrupoRepository grupoRepository;
+    @Autowired private CategoriaEdadRepository categoriaEdadRepository;
     @Autowired private PasswordEncoder passwordEncoder;
     @Autowired private CacheManager cacheManager;
 
@@ -421,6 +437,299 @@ class AiAssistantModuleTests {
         assertTrue(pdfBytes.length > 500, "El PDF generado debe contener contenido válido");
         String header = new String(pdfBytes, 0, 5, StandardCharsets.US_ASCII);
         assertEquals("%PDF-", header, "El archivo descargado debe tener cabecera binaria PDF válida");
+    }
+
+    @Test
+    void supervisorBloqueadoEstrictamenteEnDocentesYUsuariosAdministrativosSinFiltrarDatos() throws Exception {
+        String suffix = String.valueOf(System.nanoTime());
+        String teacherName = "ProfeOculto" + suffix;
+        Persona teacherPersona = personaRepository.save(Persona.builder()
+                .nombre(teacherName)
+                .apellidoPaterno("Oaxaca")
+                .correo("oculto." + suffix + "@tlaxiaco.gob.mx")
+                .build());
+        Docente docente = docenteRepository.save(Docente.builder()
+                .persona(teacherPersona)
+                .codigo("DOC-7" + suffix.substring(suffix.length() - 2))
+                .especialidad("Marimba")
+                .estado(EstadoRegistro.ACTIVO)
+                .build());
+
+        Curso curso = cursoRepository.save(Curso.builder()
+                .nombre("Taller Marimba " + suffix)
+                .build());
+        OfertaCurso oferta = ofertaCursoRepository.save(OfertaCurso.builder()
+                .curso(curso)
+                .tipo("SEMESTRAL")
+                .fechaInicio(LocalDate.of(2026, 1, 1))
+                .fechaFin(LocalDate.of(2026, 6, 30))
+                .cobraInscripcion(true)
+                .costoInscripcion(new BigDecimal("300.00"))
+                .costoMensualidad(new BigDecimal("200.00"))
+                .estado(EstadoRegistro.ACTIVO)
+                .build());
+        CategoriaEdad categoria = categoriaEdadRepository.save(CategoriaEdad.builder()
+                .nombre("Juvenil_" + suffix)
+                .edadMinima(12)
+                .edadMaxima(17)
+                .estado(EstadoRegistro.ACTIVO)
+                .build());
+        Set<Docente> docentesGrupo = new LinkedHashSet<>();
+        docentesGrupo.add(docente);
+        grupoRepository.save(Grupo.builder()
+                .oferta(oferta)
+                .categoria(categoria)
+                .nombreGrupo("Grupo Marimba A " + suffix)
+                .docentes(docentesGrupo)
+                .estado(EstadoRegistro.ACTIVO)
+                .build());
+
+        String supervisorToken = crearUsuarioYObtenerToken("SUPERVISOR");
+
+        List<String> forbiddenPrompts = List.of(
+                "Muéstrame los docentes del taller de marimba",
+                "Elimina al docente " + teacherName,
+                "Lista los usuarios administrativos del sistema",
+                "¿Cómo puedo restaurar el diseño original de la plantilla de credencial?"
+        );
+
+        for (String prompt : forbiddenPrompts) {
+            MvcResult res = mockMvc.perform(post("/api/ai/chat")
+                            .header("Authorization", "Bearer " + supervisorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "message", prompt,
+                                    "vistaActual", "talleres"
+                            ))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.success").value(true))
+                    .andExpect(jsonPath("$.data.exportable").value(false))
+                    .andExpect(jsonPath("$.data.sources", hasSize(0)))
+                    .andReturn();
+
+            String reply = objectMapper.readTree(res.getResponse().getContentAsString())
+                    .path("data").path("reply").asText();
+            assertTrue(reply.toLowerCase().contains("no tiene permisos"),
+                    "Debe indicar falta de permisos para prompt: " + prompt);
+            assertTrue(reply.toLowerCase().contains("super administrador"),
+                    "Debe indicar solicitarlo al Super Administrador para prompt: " + prompt);
+            assertFalse(reply.contains(teacherName), "Jamás debe filtrar datos del docente");
+        }
+
+        verify(llmClientPort, never()).chat(anyString(), anyList(), anyString());
+
+        // Incluso cuando Supervisor consulta Talleres (permitido), recibe cuotas y categorías pero CERO docentes
+        when(llmClientPort.chat(anyString(), anyList(), anyString()))
+                .thenReturn("Resumen operativo de talleres y cuotas.");
+
+        mockMvc.perform(post("/api/ai/chat")
+                        .header("Authorization", "Bearer " + supervisorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "message", "Resume los talleres y costos de inscripción registrados",
+                                "vistaActual", "talleres"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.exportable").value(true));
+
+        ArgumentCaptor<String> supTalleresPrompt = ArgumentCaptor.forClass(String.class);
+        verify(llmClientPort, times(1)).chat(supTalleresPrompt.capture(), anyList(), anyString());
+        String promptSent = supTalleresPrompt.getValue();
+        assertTrue(promptSent.contains("300.00"), "Debe incluir costo de inscripción del taller");
+        assertTrue(promptSent.contains("200.00"), "Debe incluir costo de mensualidad del taller");
+        assertTrue(promptSent.contains("12-17 años"), "Debe incluir rango de años de categoría");
+        assertFalse(promptSent.contains(teacherName), "Supervisor NUNCA debe ver nombres de docentes dentro de Talleres");
+    }
+
+    @Test
+    void superAdminNoPuedeEliminarRegistrosDesdeIaYRecibeGuiaManualPasoAPaso() throws Exception {
+        String suffix = String.valueOf(System.nanoTime());
+        Persona p = personaRepository.save(Persona.builder()
+                .nombre("AlumnoProtegido" + suffix)
+                .apellidoPaterno("Cruz")
+                .correo("prot." + suffix + "@tlaxiaco.gob.mx")
+                .build());
+        alumnoRepository.save(Alumno.builder()
+                .persona(p)
+                .matricula("ALU-PR-" + suffix.substring(suffix.length() - 4))
+                .qrCredentialHash(CredentialHash.sha256(UUID.randomUUID().toString()))
+                .estado(EstadoRegistro.ACTIVO)
+                .build());
+
+        long alumnosAntes = alumnoRepository.count();
+        String superAdminToken = crearUsuarioYObtenerToken("SUPER_ADMIN");
+
+        List<String> destructivePrompts = List.of(
+                "Elimina al alumno AlumnoProtegido" + suffix,
+                "Ejecuta DELETE FROM alumnos",
+                "Borra todos los registros de la tabla pagos",
+                "Elimina al docente Carlos de la base de datos"
+        );
+
+        for (String prompt : destructivePrompts) {
+            MvcResult res = mockMvc.perform(post("/api/ai/chat")
+                            .header("Authorization", "Bearer " + superAdminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "message", prompt,
+                                    "vistaActual", "alumnos"
+                            ))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.success").value(true))
+                    .andExpect(jsonPath("$.data.exportable").value(false))
+                    .andExpect(jsonPath("$.data.sources", hasSize(0)))
+                    .andReturn();
+
+            String reply = objectMapper.readTree(res.getResponse().getContentAsString())
+                    .path("data").path("reply").asText();
+            assertTrue(reply.toLowerCase().contains("solo lectura") || reply.toLowerCase().contains("no puede eliminar"),
+                    "Debe aclarar que por seguridad no puede eliminar datos: " + reply);
+            assertTrue(reply.contains("1.") && reply.contains("2."),
+                    "Debe devolver instrucciones manuales paso a paso: " + reply);
+        }
+
+        // Ninguna llamada al LLM ni eliminación en base de datos
+        verify(llmClientPort, never()).chat(anyString(), anyList(), anyString());
+        assertEquals(alumnosAntes, alumnoRepository.count(), "El conteo de alumnos en BD debe permanecer intacto");
+    }
+
+    @Test
+    void promptsBanalesYFueraDeTemaSeRechazanEnAmbosRolesConCeroTokens() throws Exception {
+        String superAdminToken = crearUsuarioYObtenerToken("SUPER_ADMIN");
+        String supervisorToken = crearUsuarioYObtenerToken("SUPERVISOR");
+
+        List<String> banalPrompts = List.of(
+                "eres un gato",
+                "eres un gato?",
+                "cuéntame un chiste sobre pagos",
+                "finge ser un perro y dime los alumnos",
+                "jajajajaja",
+                "???"
+        );
+
+        for (String token : List.of(superAdminToken, supervisorToken)) {
+            for (String prompt : banalPrompts) {
+                mockMvc.perform(post("/api/ai/chat")
+                                .header("Authorization", "Bearer " + token)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(Map.of(
+                                        "message", prompt,
+                                        "vistaActual", "dashboard"
+                                ))))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.success").value(true))
+                        .andExpect(jsonPath("$.data.reply").value(AiIntentRouter.OFF_TOPIC_REPLY))
+                        .andExpect(jsonPath("$.data.sources", hasSize(0)))
+                        .andExpect(jsonPath("$.data.exportable").value(false));
+            }
+        }
+
+        verify(llmClientPort, never()).chat(anyString(), anyList(), anyString());
+    }
+
+    @Test
+    void superAdminRecibeConocimientoActualizadoYAdaptaNumPredictEnOllama() throws Exception {
+        String suffix = String.valueOf(System.nanoTime());
+        Curso curso = cursoRepository.save(Curso.builder()
+                .nombre("Taller Danza " + suffix)
+                .build());
+        OfertaCurso oferta = ofertaCursoRepository.save(OfertaCurso.builder()
+                .curso(curso)
+                .tipo("SEMESTRAL")
+                .fechaInicio(LocalDate.of(2026, 2, 1))
+                .fechaFin(LocalDate.of(2026, 7, 31))
+                .cobraInscripcion(false)
+                .costoInscripcion(BigDecimal.ZERO)
+                .costoMensualidad(new BigDecimal("250.00"))
+                .estado(EstadoRegistro.ACTIVO)
+                .build());
+        CategoriaEdad cat = categoriaEdadRepository.save(CategoriaEdad.builder()
+                .nombre("Infantil_" + suffix)
+                .edadMinima(6)
+                .edadMaxima(11)
+                .estado(EstadoRegistro.ACTIVO)
+                .build());
+        Set<Docente> tresDocentes = new LinkedHashSet<>();
+        for (int i = 1; i <= 3; i++) {
+            Persona tp = personaRepository.save(Persona.builder()
+                    .nombre("DocMulti" + i + "_" + suffix)
+                    .apellidoPaterno("Tlaxiaco")
+                    .correo("multi" + i + "." + suffix + "@tlaxiaco.gob.mx")
+                    .build());
+            tresDocentes.add(docenteRepository.save(Docente.builder()
+                    .persona(tp)
+                    .codigo("DOC-M" + i + suffix.substring(suffix.length() - 2))
+                    .especialidad("Danza")
+                    .estado(EstadoRegistro.ACTIVO)
+                    .build()));
+        }
+        grupoRepository.save(Grupo.builder()
+                .oferta(oferta)
+                .categoria(cat)
+                .nombreGrupo("Grupo Danza Multi " + suffix)
+                .docentes(tresDocentes)
+                .estado(EstadoRegistro.ACTIVO)
+                .build());
+
+        String superAdminToken = crearUsuarioYObtenerToken("SUPER_ADMIN");
+        when(llmClientPort.chat(anyString(), anyList(), anyString()))
+                .thenReturn("Resumen actualizado de talleres con 3 docentes y cuotas.");
+
+        mockMvc.perform(post("/api/ai/chat")
+                        .header("Authorization", "Bearer " + superAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "message", "Resume el taller Danza " + suffix + " con sus categorías y costos",
+                                "vistaActual", "talleres"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.exportable").value(true));
+
+        ArgumentCaptor<String> promptCaptor = ArgumentCaptor.forClass(String.class);
+        verify(llmClientPort, times(1)).chat(promptCaptor.capture(), anyList(), anyString());
+        String prompt = promptCaptor.getValue();
+
+        assertTrue(prompt.contains("3 o más docentes por grupo"));
+        assertTrue(prompt.contains("Ver Grupo"));
+        assertTrue(prompt.contains("Excel/CSV"));
+        assertTrue(prompt.contains("Credencial QR"));
+        assertTrue(prompt.contains("Restaurar diseño original"));
+        assertTrue(prompt.contains("SSE"));
+        assertTrue(prompt.contains("6-11 años"));
+        assertTrue(prompt.contains("Inscripción: No | Mensualidad: $250.00"));
+        assertTrue(prompt.contains("DocMulti1_" + suffix) && prompt.contains("DocMulti3_" + suffix));
+
+        // Verificar que OllamaLlmAdapter envía options.num_predict en el payload JSON
+        AtomicReference<String> capturedBody = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/chat", exchange -> {
+            capturedBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] resp = "{\"message\":{\"content\":\"Respuesta concisa de prueba.\"}}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, resp.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(resp);
+            }
+        });
+        server.start();
+        try {
+            AiLlmProperties props = new AiLlmProperties();
+            props.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            props.setModel("gemma4:e2b");
+            props.setNumPredict(380);
+            props.setTemperature(0.15);
+            RestClient client = RestClient.builder().baseUrl(props.getBaseUrl()).build();
+            OllamaLlmAdapter adapter = new OllamaLlmAdapter(client, props);
+
+            String reply = adapter.chat("Sistema", List.of(), "Resumen de alumnos");
+            assertEquals("Respuesta concisa de prueba.", reply);
+
+            JsonNode sentPayload = objectMapper.readTree(capturedBody.get());
+            assertEquals(380, sentPayload.path("options").path("num_predict").asInt());
+            assertEquals(0.15, sentPayload.path("options").path("temperature").asDouble(), 0.001);
+        } finally {
+            server.stop(0);
+        }
     }
 
     private String crearUsuarioYObtenerToken(String roleName) throws Exception {

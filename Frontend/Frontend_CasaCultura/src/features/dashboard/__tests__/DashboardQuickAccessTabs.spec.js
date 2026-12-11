@@ -58,6 +58,8 @@ vi.mock('../../../services/supervisorService', () => ({
   createStudent: vi.fn(),
   updateStudent: vi.fn(),
   deactivateStudent: vi.fn(),
+  activateStudent: vi.fn(),
+  deleteStudent: vi.fn(),
   generateStudentCredential: vi.fn(),
   enrollStudent: vi.fn(),
   generateStudentUser: vi.fn(),

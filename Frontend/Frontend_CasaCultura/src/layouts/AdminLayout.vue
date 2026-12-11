@@ -5,10 +5,43 @@ import AdminSidebar from '../components/admin/AdminSidebar.vue'
 import AdminHeader from '../components/admin/AdminHeader.vue'
 import AiAssistantDrawer from '../features/ai/components/AiAssistantDrawer.vue'
 import { useAdminData } from '../features/admin/composables/useAdminData.js'
+import { useRealtimeSync } from '../composables/useRealtimeSync.js'
+import { useDocumentTemplates } from '../features/supervisor/composables/useDocumentTemplates.js'
 
-const { toast, loadAllData } = useAdminData()
+const ADMIN_SYNC_MODULES = [
+  'ALUMNOS',
+  'DOCENTES',
+  'TALLERES',
+  'GRUPOS',
+  'HORARIOS',
+  'CATEGORIAS',
+  'INSCRIPCIONES',
+  'PAGOS',
+  'ASISTENCIAS',
+  'USUARIOS',
+  'PLANTILLAS',
+  'BITACORA',
+]
+
+const { toast, loadAllData, refreshModules } = useAdminData()
+const { subscribe, syncConnection } = useRealtimeSync()
+const { loadTemplates } = useDocumentTemplates()
 
 onMounted(() => {
+  syncConnection?.()
+  subscribe(
+    ({ modules }) => {
+      if (typeof refreshModules === 'function') {
+        refreshModules(modules, { silent: true })
+      } else {
+        loadAllData(true, { silent: true })
+      }
+      if (modules.includes('PLANTILLAS')) {
+        loadTemplates(true)
+      }
+    },
+    { modules: ADMIN_SYNC_MODULES, debounceMs: 300, deferWhenModalOpen: true }
+  )
   loadAllData()
 })
 </script>

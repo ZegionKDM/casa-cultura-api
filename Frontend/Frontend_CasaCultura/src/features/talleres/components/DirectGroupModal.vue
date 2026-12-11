@@ -1,6 +1,8 @@
 <script setup>
 import { reactive, watch, ref } from 'vue'
 import { useUnsavedChangesModal } from '../../../composables/useUnsavedChangesModal.js'
+import { formatAgeCategoryLabel } from '../../../utils/mediaUrl.js'
+import MultiTeacherPicker from './MultiTeacherPicker.vue'
 import {
   X,
   BookOpen,
@@ -18,11 +20,19 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  mode: {
+    type: String,
+    default: 'create' // 'create' | 'edit'
+  },
   isSaving: {
     type: Boolean,
     default: false
   },
   course: {
+    type: Object,
+    default: null
+  },
+  group: {
     type: Object,
     default: null
   },
@@ -39,7 +49,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'save'])
 
 function isFormDirty() {
-  return Boolean(form.nombreGrupo.trim() || form.docenteId)
+  return Boolean(form.nombreGrupo.trim() || (form.docenteIds && form.docenteIds.length > 0))
 }
 
 const { handleBackdropMouseDown, handleBackdropMouseUp, handleCloseAttempt } = useUnsavedChangesModal(
@@ -48,12 +58,13 @@ const { handleBackdropMouseDown, handleBackdropMouseUp, handleCloseAttempt } = u
 )
 
 const form = reactive({
+  grupoId: null,
   cursoId: '',
   ofertaId: '',
   nombreCurso: '',
   nombreGrupo: '',
   categoriaId: '',
-  docenteId: '',
+  docenteIds: [],
   agregarHorarioInicial: true,
   slots: [
     { dias: ['MONDAY', 'WEDNESDAY', 'FRIDAY'], horaInicio: '16:00', horaFin: '17:30' }
@@ -80,9 +91,50 @@ const presetDaysMap = {
   SAT: ['SATURDAY']
 }
 
+function extractGroupTeacherIds(g) {
+  if (!g) return []
+  const ids = new Set()
+  if (Array.isArray(g.docentesAsignados)) {
+    g.docentesAsignados.forEach((d) => {
+      if (d?.id) ids.add(Number(d.id))
+    })
+  }
+  if (Array.isArray(g.docenteIds)) {
+    g.docenteIds.forEach((id) => {
+      if (id) ids.add(Number(id))
+    })
+  }
+  if (Array.isArray(g.docentes)) {
+    g.docentes.forEach((d) => {
+      if (d?.id) ids.add(Number(d.id))
+    })
+  }
+  if (g.docenteAsignado?.id) {
+    ids.add(Number(g.docenteAsignado.id))
+  }
+  return Array.from(ids)
+}
+
 watch(
-  () => props.course,
-  (c) => {
+  () => [props.show, props.course, props.group, props.mode],
+  ([show, c, g, mode]) => {
+    if (!show) return
+    if (mode === 'edit' && g) {
+      Object.assign(form, {
+        grupoId: g.id,
+        cursoId: c?.id || g.cursoId || '',
+        ofertaId: g.ofertaId || c?.ofertaActual?.id || c?.ofertas?.[0]?.id || '',
+        nombreCurso: c?.nombre || g.nombreCurso || g.curso || '',
+        nombreGrupo: g.nombreGrupo || '',
+        categoriaId: g.categoriaId || props.categorias[0]?.id || '',
+        docenteIds: extractGroupTeacherIds(g),
+        agregarHorarioInicial: false,
+        slots: []
+      })
+      errors.value = {}
+      return
+    }
+
     if (c) {
       let ofertaId = c.ofertaActual?.id || ''
       if (!ofertaId && c.ofertas?.length > 0) {
@@ -90,12 +142,13 @@ watch(
       }
 
       Object.assign(form, {
+        grupoId: null,
         cursoId: c.id,
         ofertaId: ofertaId,
         nombreCurso: c.nombre,
         nombreGrupo: `Grupo ${String.fromCharCode(65 + (c.grupos?.length || 0))}`,
         categoriaId: props.categorias[0]?.id || '',
-        docenteId: props.docentes[0]?.id || '',
+        docenteIds: [],
         agregarHorarioInicial: true,
         slots: [
           { dias: ['MONDAY', 'WEDNESDAY', 'FRIDAY'], horaInicio: '16:00', horaFin: '17:30' }
@@ -155,7 +208,7 @@ function validate() {
   errors.value = {}
   if (!form.nombreGrupo?.trim()) errors.value.nombreGrupo = 'El nombre del grupo es obligatorio.'
   if (!form.categoriaId) errors.value.categoriaId = 'Selecciona una categoría de edad.'
-  if (form.agregarHorarioInicial) {
+  if (props.mode === 'create' && form.agregarHorarioInicial) {
     if (!form.slots || !form.slots.length) {
       errors.value.slots = 'Agrega al menos un bloque de horario.'
     } else {
@@ -180,7 +233,11 @@ function validate() {
 
 function handleSubmit() {
   if (!validate()) return
-  emit('save', { ...form })
+  emit('save', {
+    ...form,
+    mode: props.mode,
+    docenteIds: [...(form.docenteIds || [])]
+  })
 }
 </script>
 
@@ -192,7 +249,9 @@ function handleSubmit() {
   >
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
-        <h3>Agregar Grupo a Taller: {{ form.nombreCurso }}</h3>
+        <h3>
+          {{ mode === 'edit' ? `Editar Grupo: ${form.nombreGrupo || form.nombreCurso}` : `Agregar Grupo a Taller: ${form.nombreCurso}` }}
+        </h3>
         <button
           class="modal-close"
           type="button"
@@ -206,10 +265,13 @@ function handleSubmit() {
         <div class="modal-body">
           <div class="context-banner">
             <BookOpen :size="18" />
-            <span>Agregando grupo para el taller: <strong>{{ form.nombreCurso }}</strong></span>
+            <span>
+              {{ mode === 'edit' ? 'Editando grupo del taller:' : 'Agregando grupo para el taller:' }}
+              <strong>{{ form.nombreCurso }}</strong>
+            </span>
           </div>
 
-          <div class="form-grid-3">
+          <div class="form-grid-2">
             <div class="field">
               <label>Nombre del Grupo *</label>
               <input
@@ -234,28 +296,23 @@ function handleSubmit() {
                   :key="cat.id"
                   :value="cat.id"
                 >
-                  {{ cat.nombre }}
+                  {{ formatAgeCategoryLabel(cat) }}
                 </option>
               </select>
               <span v-if="errors.categoriaId" class="error-text">{{ errors.categoriaId }}</span>
             </div>
-
-            <div class="field">
-              <label>Instructor / Docente (Opcional)</label>
-              <select v-model="form.docenteId">
-                <option value="">-- Sin docente asignado --</option>
-                <option
-                  v-for="d in docentes"
-                  :key="d.id"
-                  :value="d.id"
-                >
-                  {{ d.nombre }} {{ d.apellidoPaterno }} {{ d.apellidoMaterno || '' }} ({{ d.especialidad || 'General' }})
-                </option>
-              </select>
-            </div>
           </div>
 
-          <div class="checkbox-field-box">
+          <div class="field" style="margin-top: 10px;">
+            <MultiTeacherPicker
+              v-model="form.docenteIds"
+              :docentes="docentes"
+              label="Docentes / Instructores a cargo (Opcional — soporta 3 o más)"
+              :disabled="isSaving"
+            />
+          </div>
+
+          <div v-if="mode === 'create'" class="checkbox-field-box">
             <label class="custom-checkbox">
               <input
                 v-model="form.agregarHorarioInicial"
@@ -268,7 +325,7 @@ function handleSubmit() {
             </label>
           </div>
 
-                    <template v-if="form.agregarHorarioInicial">
+                    <template v-if="mode === 'create' && form.agregarHorarioInicial">
             <div class="info-notice-card" style="margin-bottom: 12px;">
               <Info :size="16" class="notice-icon" />
               <p>
@@ -439,7 +496,7 @@ function handleSubmit() {
             class="btn-primary"
             :disabled="isSaving"
           >
-            {{ isSaving ? 'Guardando...' : 'Crear Grupo' }}
+            {{ isSaving ? 'Guardando...' : (mode === 'edit' ? 'Guardar Cambios' : 'Crear Grupo') }}
           </button>
         </div>
       </form>

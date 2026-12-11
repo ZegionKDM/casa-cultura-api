@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { changePassword, loginUser } from '../../../services/authService'
 import { clearStoredSession, getStoredToken } from '../../../services/apiService'
 import { markSessionActivity } from '../../../services/sessionActivity'
+import { syncRealtimeConnection } from '../../../services/realtimeSyncService.js'
 import { isTokenValid, userMustChangePassword } from '../../../utils/jwt'
 import { useTheme } from '../../../composables/useTheme'
 import PwaInstallButton from '../../../components/common/PwaInstallButton.vue'
@@ -200,7 +201,8 @@ async function submitPasswordChange() {
 }
 
 async function navigateToRole(user) {
-  const role = String(user?.rol || '').replace('ROLE_', '')
+  syncRealtimeConnection()
+  const role = String(user?.rol?.nombre || user?.rol || '').replace('ROLE_', '').toUpperCase()
   if (role === 'ALUMNO') {
     await router.push('/alumno')
   } else if (role === 'SUPERVISOR') {

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { QrCode as QrIcon, Info, X, User, Calendar } from 'lucide-vue-next'
 import QRCode from 'qrcode'
 
@@ -29,6 +29,7 @@ function onBackdropMouseUp(e) {
 
 const qrDataUrl = ref('')
 const selectedVigencia = ref('Ciclo 2026-A')
+const isInactive = computed(() => ['INACTIVO', 'BAJA'].includes(props.credentialInfo?.estado))
 
 function calculateDefaultVigencia(info) {
   if (info?.vigencia) return info.vigencia
@@ -131,7 +132,12 @@ watch(
               <strong class="student-name-title">{{ credentialInfo.nombreCompleto || credentialInfo.alumno || (credentialInfo.nombre + ' ' + (credentialInfo.apellidoPaterno || '')) }}</strong>
               <p><strong>Matrícula:</strong> {{ credentialInfo.matricula }}</p>
               <p><strong>Vigencia:</strong> {{ selectedVigencia }}</p>
-              <span class="cred-badge">ESTUDIANTE ACTIVO</span>
+              <span
+                class="cred-badge"
+                :style="isInactive ? { background: '#fee2e2', color: '#b91c1c', border: '1px solid #fca5a5' } : {}"
+              >
+                {{ isInactive ? 'INACTIVO / BAJA' : 'ESTUDIANTE ACTIVO' }}
+              </span>
             </div>
           </div>
         </div>

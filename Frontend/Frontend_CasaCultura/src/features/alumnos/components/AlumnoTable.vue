@@ -1,10 +1,13 @@
 <script setup>
 import { ref } from 'vue'
+import { resolveMediaUrl } from '../../../utils/mediaUrl.js'
 import {
   MoreVertical,
   QrCode,
   KeyRound,
   Pencil,
+  UserMinus,
+  UserCheck,
   Trash2
 } from 'lucide-vue-next'
 
@@ -26,19 +29,49 @@ const props = defineProps({
 const emit = defineEmits([
   'edit',
   'deactivate',
+  'activate',
+  'delete',
   'view-credential',
   'create-user'
 ])
 
 const activeActionMenu = ref(null)
+const brokenPhotoIds = ref(new Set())
+
+function getStudentPhotoSrc(item) {
+  if (!item || brokenPhotoIds.value.has(item.id)) return ''
+  return resolveMediaUrl(item.fotoUrl)
+}
+
+function markPhotoBroken(id) {
+  const next = new Set(brokenPhotoIds.value)
+  next.add(id)
+  brokenPhotoIds.value = next
+}
 
 function toggleActionMenu(id) {
   activeActionMenu.value = activeActionMenu.value === id ? null : id
 }
 
+function isInactive(item) {
+  return ['INACTIVO', 'BAJA'].includes(item?.estado)
+}
+
 function hasUserAccount(item) {
   if (!props.usuarios || props.usuarios.length === 0) return true
-  return props.usuarios.some(u => (u.personaId || u.persona?.id) === item.personaId)
+  const targetPersonaId = item?.personaId != null ? Number(item.personaId) : null
+  const targetMatricula = (item?.matricula || '').trim().toLowerCase()
+  return props.usuarios.some((u) => {
+    if (u?.estado === 'INACTIVO') return false
+    const uPersonaId = u?.personaId ?? u?.persona?.id
+    if (targetPersonaId != null && uPersonaId != null && Number(uPersonaId) === targetPersonaId) {
+      return true
+    }
+    if (targetMatricula && (u?.nombreUsuario || '').trim().toLowerCase() === targetMatricula) {
+      return true
+    }
+    return false
+  })
 }
 </script>
 
@@ -64,10 +97,11 @@ function hasUserAccount(item) {
             <div class="user-cell">
               <div class="avatar">
                 <img
-                  v-if="item.fotoUrl"
-                  :src="item.fotoUrl"
+                  v-if="getStudentPhotoSrc(item)"
+                  :src="getStudentPhotoSrc(item)"
                   alt="Foto del alumno"
                   class="avatar-img-table"
+                  @error="markPhotoBroken(item.id)"
                 />
                 <span v-else>{{ item.nombre ? item.nombre.charAt(0).toUpperCase() : 'A' }}</span>
               </div>
@@ -79,7 +113,7 @@ function hasUserAccount(item) {
           </td>
 
           <td>
-            <div style="display: flex; align-items: center; gap: 6px;">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
               <span>{{ item.matricula }}</span>
               <span
                 v-if="!hasUserAccount(item)"
@@ -88,6 +122,14 @@ function hasUserAccount(item) {
                 title="Este alumno aún no cuenta con usuario de acceso"
               >
                 Sin usuario
+              </span>
+              <span
+                v-else-if="props.usuarios && props.usuarios.length > 0"
+                class="status"
+                style="font-size: 11px; padding: 2px 6px;"
+                title="Este alumno ya cuenta con acceso al portal estudiantil"
+              >
+                Con acceso
               </span>
             </div>
           </td>
@@ -98,7 +140,7 @@ function hasUserAccount(item) {
             <span
               class="status"
               :class="{
-                inactive: ['INACTIVO', 'BAJA'].includes(item.estado)
+                inactive: isInactive(item)
               }"
             >
               {{ item.estado || 'ACTIVO' }}
@@ -123,8 +165,11 @@ function hasUserAccount(item) {
                 <QrCode :size="15" /> Ver Credencial QR
               </button>
 
-              <button @click="emit('create-user', item); activeActionMenu = null">
-                <KeyRound :size="15" /> Crear Acceso Usuario
+              <button
+                :class="{ 'highlight-opt': !hasUserAccount(item) }"
+                @click="emit('create-user', item); activeActionMenu = null"
+              >
+                <KeyRound :size="15" /> {{ !hasUserAccount(item) ? 'Crear Acceso Usuario (Pendiente)' : 'Crear Acceso Usuario' }}
               </button>
 
               <button @click="emit('edit', item); activeActionMenu = null">
@@ -132,10 +177,28 @@ function hasUserAccount(item) {
               </button>
 
               <button
-                class="delete-opt"
+                v-if="!isInactive(item)"
+                class="deactivate-opt"
                 @click="emit('deactivate', item.id); activeActionMenu = null"
               >
-                <Trash2 :size="15" /> Dar de baja
+                <UserMinus :size="15" /> Dar de baja
+              </button>
+
+              <button
+                v-else
+                class="activate-opt"
+                @click="emit('activate', item.id); activeActionMenu = null"
+              >
+                <UserCheck :size="15" /> Activar
+              </button>
+
+              <div class="menu-divider"></div>
+
+              <button
+                class="delete-opt"
+                @click="emit('delete', item); activeActionMenu = null"
+              >
+                <Trash2 :size="15" /> Eliminar alumno
               </button>
             </div>
           </td>

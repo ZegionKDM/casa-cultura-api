@@ -392,7 +392,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="ai-brand-text">
                 <h2 class="ai-drawer-title">Asistente Institucional IA</h2>
-                <p class="ai-drawer-subtitle">Consultas sobre datos reales registrados</p>
+                <p class="ai-drawer-subtitle">Consultas de solo lectura y guía operativa</p>
               </div>
             </div>
 

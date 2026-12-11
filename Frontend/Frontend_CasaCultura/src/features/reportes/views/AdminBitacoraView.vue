@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import {
   Database,
   Users,
@@ -17,23 +17,77 @@ import {
   Check,
   Filter,
   CheckCircle2,
-  AlertTriangle,
-  FileText
+  FileText,
+  UserCheck,
+  Bot,
+  RefreshCw,
+  Activity
 } from 'lucide-vue-next'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
+import { useRealtimeSync } from '../../../composables/useRealtimeSync.js'
+import { getBitacoraEvents } from '../../../services/superAdminService.js'
 
 const { data, showToast } = useAdminData()
+const { subscribe: subscribeRealtime } = useRealtimeSync()
 
 // Selected Module Tab: 'TODOS' | 'ALUMNOS' | 'DOCENTES' | 'GRUPOS' | 'HORARIOS' | 'INSCRIPCIONES' | 'PAGOS' | 'SEGURIDAD'
 const activeTab = ref('TODOS')
 const search = ref('')
-const actionFilter = ref('ALL') // 'ALL' | 'CREACION' | 'ACTUALIZACION' | 'PAGO'
+const actionFilter = ref('ALL')
+
+// Backend Bitácora State
+const backendEvents = ref([])
+const isLoading = ref(false)
+const hasLoadedFromApi = ref(false)
+const apiError = ref('')
 
 // Modal Inspection
 const showInspectionModal = ref(false)
 const inspectedItem = ref(null)
 const activeInspectionTab = ref('DETALLES') // 'DETALLES' | 'AUDITORIA' | 'JSON'
 const isCopied = ref(false)
+
+const MODULE_META = {
+  ALUMNOS: { label: 'Alumnos', icon: GraduationCap, color: '#2563eb' },
+  DOCENTES: { label: 'Docentes', icon: Users, color: '#9333ea' },
+  GRUPOS: { label: 'Grupos y Talleres', icon: BookOpen, color: '#ea580c' },
+  HORARIOS: { label: 'Horarios', icon: Clock, color: '#0284c7' },
+  INSCRIPCIONES: { label: 'Inscripciones', icon: ClipboardList, color: '#059669' },
+  PAGOS: { label: 'Pagos y Cobros', icon: CreditCard, color: '#16a34a' },
+  SEGURIDAD: { label: 'Usuarios y Seguridad', icon: ShieldCheck, color: '#dc2626' }
+}
+
+const SYSTEM_ACTOR_LABEL = 'Sistema / Registro previo'
+
+function getModuleMeta(modulo) {
+  const key = String(modulo || '').toUpperCase()
+  return MODULE_META[key] || { label: modulo || 'General', icon: Database, color: '#475569' }
+}
+
+function getRoleBadgeClass(rol, esSistema) {
+  if (esSistema) return 'role-system'
+  const r = String(rol || '').toUpperCase().replace(/^ROLE_/, '')
+  if (r === 'SUPER_ADMIN') return 'role-super-admin'
+  if (r === 'SUPERVISOR') return 'role-supervisor'
+  if (r === 'ADMIN') return 'role-admin'
+  if (r === 'DOCENTE') return 'role-docente'
+  if (r === 'ALUMNO') return 'role-alumno'
+  return 'role-system'
+}
+
+function formatRoleLabel(rol, label, esSistema) {
+  if (label && String(label).trim()) return label
+  if (esSistema) return 'Sistema'
+  const r = String(rol || '').toUpperCase().replace(/^ROLE_/, '')
+  switch (r) {
+    case 'SUPER_ADMIN': return 'Super Admin'
+    case 'SUPERVISOR': return 'Supervisor'
+    case 'ADMIN': return 'Administrador'
+    case 'DOCENTE': return 'Docente'
+    case 'ALUMNO': return 'Alumno'
+    default: return 'Sistema'
+  }
+}
 
 // Formatting helpers
 function formatDate(dateStr) {
@@ -53,12 +107,102 @@ function formatDate(dateStr) {
   }
 }
 
-// Transform all real database records into uniform audit entries
-const allAuditLogs = computed(() => {
+function mapBackendEvent(ev) {
+  const modKey = String(ev.modulo || 'GENERAL').toUpperCase()
+  const meta = getModuleMeta(modKey)
+  const esSistema = Boolean(ev.esSistema || (!ev.usuarioUsername && (!ev.usuarioNombre || ev.usuarioNombre === SYSTEM_ACTOR_LABEL)))
+  const usuarioUsername = esSistema ? null : (ev.usuarioUsername || null)
+  const usuarioNombre = ev.usuarioNombre || (usuarioUsername ? `@${usuarioUsername}` : SYSTEM_ACTOR_LABEL)
+  const usuarioRol = ev.usuarioRol || (esSistema ? 'SISTEMA' : 'ADMIN')
+  const usuarioRolLabel = formatRoleLabel(usuarioRol, ev.usuarioRolLabel, esSistema)
+
+  return {
+    id: ev.id || `${modKey}-${ev.rawId || Math.random()}`,
+    rawId: ev.rawId ?? null,
+    module: modKey,
+    moduleLabel: ev.moduloLabel || meta.label,
+    moduleIcon: meta.icon,
+    color: meta.color,
+    action: ev.accion || 'REGISTRO',
+    tipoOperacion: String(ev.tipoOperacion || 'CREACION').toUpperCase(),
+    title: ev.titulo || 'Movimiento registrado',
+    subtitle: ev.subtitulo || '',
+    resumen: ev.resumen || '',
+    identifier: ev.identificador || (ev.rawId ? `#${ev.rawId}` : 'N/A'),
+    createdAt: ev.createdAt || null,
+    updatedAt: ev.updatedAt || ev.createdAt || null,
+    status: ev.estado || 'ACTIVO',
+    usuarioUsername,
+    usuarioNombre,
+    usuarioRol,
+    usuarioRolLabel,
+    esSistema,
+    creadoPor: ev.creadoPor || (esSistema ? SYSTEM_ACTOR_LABEL : usuarioUsername),
+    modificadoPor: ev.modificadoPor || ev.creadoPor || (esSistema ? SYSTEM_ACTOR_LABEL : usuarioUsername),
+    specifications: Array.isArray(ev.especificaciones) ? ev.especificaciones : [],
+    rawRecord: {
+      id: ev.id,
+      rawId: ev.rawId,
+      modulo: modKey,
+      accion: ev.accion,
+      tipoOperacion: ev.tipoOperacion,
+      resumen: ev.resumen,
+      identificador: ev.identificador,
+      estado: ev.estado,
+      usuarioUsername,
+      usuarioNombre,
+      usuarioRol,
+      creadoPor: ev.creadoPor || null,
+      modificadoPor: ev.modificadoPor || null,
+      createdAt: ev.createdAt,
+      updatedAt: ev.updatedAt,
+      detalles: ev.detalles || {}
+    }
+  }
+}
+
+async function loadBitacora(manualRefresh = false, { silent = false } = {}) {
+  if (!silent) {
+    isLoading.value = true
+    apiError.value = ''
+  }
+  try {
+    const events = await getBitacoraEvents()
+    backendEvents.value = Array.isArray(events) ? events.map(mapBackendEvent) : []
+    hasLoadedFromApi.value = true
+    if (manualRefresh) {
+      showToast('Bitácora de actividad actualizada.', 'success')
+    }
+  } catch (err) {
+    console.warn('[AdminBitacoraView] No se pudo consultar /api/v1/bitacora, usando respaldo local:', err)
+    if (!silent) {
+      apiError.value = 'Mostrando respaldo local de registros.'
+      hasLoadedFromApi.value = false
+    }
+  } finally {
+    if (!silent) {
+      isLoading.value = false
+    }
+  }
+}
+
+onMounted(() => {
+  loadBitacora(false)
+  subscribeRealtime(
+    () => {
+      loadBitacora(false, { silent: true })
+    },
+    { debounceMs: 300, deferWhenModalOpen: true }
+  )
+})
+
+// Respaldo local (si el API no responde) usando los registros en memoria de useAdminData
+const fallbackAuditLogs = computed(() => {
   const logs = []
 
-  // 1. ALUMNOS
   ;(data.alumnos || []).forEach(a => {
+    const actor = a.creadoPor || null
+    const esSistema = !actor
     logs.push({
       id: `ALU-${a.id}`,
       rawId: a.id,
@@ -67,12 +211,23 @@ const allAuditLogs = computed(() => {
       moduleIcon: GraduationCap,
       color: '#2563eb',
       action: 'ALTA DE ALUMNO',
+      tipoOperacion: 'CREACION',
       title: `${a.nombre} ${a.apellidoPaterno} ${a.apellidoMaterno || ''}`.trim(),
-      subtitle: `Matrícula: ${a.matricula || 'Pendiente'} · CURP/Expediente escolar registrado`,
+      subtitle: `Matrícula: ${a.matricula || 'Pendiente'} · Expediente escolar registrado`,
+      resumen: esSistema
+        ? `${SYSTEM_ACTOR_LABEL}: alta de alumno ${a.nombre} ${a.apellidoPaterno}`.trim()
+        : `${actor} realizó el registro del alumno ${a.nombre} ${a.apellidoPaterno}`.trim(),
       identifier: a.matricula || `#${a.id}`,
-      createdAt: a.createdAt || '2026-11-01T08:00:00',
-      updatedAt: a.updatedAt || a.createdAt || '2026-11-01T08:00:00',
+      createdAt: a.createdAt || null,
+      updatedAt: a.updatedAt || a.createdAt || null,
       status: a.estado || 'ACTIVO',
+      usuarioUsername: actor,
+      usuarioNombre: actor ? `@${actor}` : SYSTEM_ACTOR_LABEL,
+      usuarioRol: esSistema ? 'SISTEMA' : 'ADMIN',
+      usuarioRolLabel: esSistema ? 'Sistema' : 'Usuario',
+      esSistema,
+      creadoPor: actor || SYSTEM_ACTOR_LABEL,
+      modificadoPor: a.modificadoPor || actor || SYSTEM_ACTOR_LABEL,
       rawRecord: a,
       specifications: [
         { label: 'ID en Base de Datos', value: a.id },
@@ -80,16 +235,14 @@ const allAuditLogs = computed(() => {
         { label: 'Nombre Completo', value: `${a.nombre} ${a.apellidoPaterno} ${a.apellidoMaterno || ''}`.trim() },
         { label: 'Correo Electrónico', value: a.correo || 'Sin correo' },
         { label: 'Teléfono', value: a.telefono || 'Sin teléfono' },
-        { label: 'Dirección', value: a.direccion || 'No especificada' },
-        { label: 'Fecha de Nacimiento', value: a.fechaNacimiento || 'No registrada' },
-        { label: 'Fotografía Oficial', value: a.fotoUrl ? 'Registrada' : 'Sin fotografía' },
-        { label: 'Token Credencial QR', value: a.qrCredential ? 'Asignado' : 'Generado en BD' }
+        { label: 'Estado', value: a.estado || 'ACTIVO' }
       ]
     })
   })
 
-  // 2. DOCENTES
   ;(data.docentes || []).forEach(d => {
+    const actor = d.creadoPor || null
+    const esSistema = !actor
     logs.push({
       id: `DOC-${d.id}`,
       rawId: d.id,
@@ -98,28 +251,37 @@ const allAuditLogs = computed(() => {
       moduleIcon: Users,
       color: '#9333ea',
       action: 'ALTA DE DOCENTE',
+      tipoOperacion: 'CREACION',
       title: `${d.nombre} ${d.apellidoPaterno} ${d.apellidoMaterno || ''}`.trim(),
-      subtitle: `Especialidad: ${d.especialidad || 'General'} · RFC: ${d.rfc || 'Sin RFC'}`,
-      identifier: d.rfc || `DOC-#${d.id}`,
-      createdAt: d.createdAt || '2026-11-01T09:00:00',
-      updatedAt: d.updatedAt || d.createdAt || '2026-11-01T09:00:00',
-      status: d.activo ? 'ACTIVO' : 'INACTIVO',
+      subtitle: `Especialidad: ${d.especialidad || 'General'} · Código: ${d.codigoEmpleado || d.rfc || 'N/A'}`,
+      resumen: esSistema
+        ? `${SYSTEM_ACTOR_LABEL}: alta de docente ${d.nombre} ${d.apellidoPaterno}`.trim()
+        : `${actor} registró al docente ${d.nombre} ${d.apellidoPaterno}`.trim(),
+      identifier: d.codigoEmpleado || d.rfc || `DOC-#${d.id}`,
+      createdAt: d.createdAt || null,
+      updatedAt: d.updatedAt || d.createdAt || null,
+      status: d.estado || (d.activo === false ? 'INACTIVO' : 'ACTIVO'),
+      usuarioUsername: actor,
+      usuarioNombre: actor ? `@${actor}` : SYSTEM_ACTOR_LABEL,
+      usuarioRol: esSistema ? 'SISTEMA' : 'ADMIN',
+      usuarioRolLabel: esSistema ? 'Sistema' : 'Usuario',
+      esSistema,
+      creadoPor: actor || SYSTEM_ACTOR_LABEL,
+      modificadoPor: d.modificadoPor || actor || SYSTEM_ACTOR_LABEL,
       rawRecord: d,
       specifications: [
         { label: 'ID en Base de Datos', value: d.id },
-        { label: 'RFC', value: d.rfc || 'No registrado' },
+        { label: 'Código / RFC', value: d.codigoEmpleado || d.rfc || 'No registrado' },
         { label: 'Nombre del Maestro', value: `${d.nombre} ${d.apellidoPaterno} ${d.apellidoMaterno || ''}`.trim() },
-        { label: 'Especialidad Artística', value: d.especialidad || 'General' },
-        { label: 'Correo Electrónico', value: d.correo || 'No registrado' },
-        { label: 'Teléfono', value: d.telefono || 'No registrado' },
-        { label: 'Estado del Docente', value: d.activo ? 'Activo en Plantilla' : 'Inactivo' }
+        { label: 'Especialidad Artística', value: d.especialidad || 'General' }
       ]
     })
   })
 
-  // 3. GRUPOS Y TALLERES
   ;(data.grupos || []).forEach(g => {
     const crs = (data.cursos || []).find(c => c.id === g.cursoId)
+    const actor = g.creadoPor || null
+    const esSistema = !actor
     logs.push({
       id: `GRP-${g.id}`,
       rawId: g.id,
@@ -128,27 +290,36 @@ const allAuditLogs = computed(() => {
       moduleIcon: BookOpen,
       color: '#ea580c',
       action: 'CONFIGURACIÓN DE GRUPO',
+      tipoOperacion: 'CREACION',
       title: `${g.nombreGrupo}`,
-      subtitle: `Taller: ${crs?.nombre || g.curso || 'Taller Cultural'} · Cupo: ${g.cupoMaximo || 25} alumnos`,
+      subtitle: `Taller: ${crs?.nombre || g.curso || 'Taller Cultural'}`,
+      resumen: esSistema
+        ? `${SYSTEM_ACTOR_LABEL}: configuración del grupo ${g.nombreGrupo}`
+        : `${actor} configuró el grupo ${g.nombreGrupo}`,
       identifier: `GRP-#${g.id}`,
-      createdAt: g.createdAt || '2026-11-01T10:00:00',
-      updatedAt: g.updatedAt || g.createdAt || '2026-11-01T10:00:00',
-      status: 'DISPONIBLE',
+      createdAt: g.createdAt || null,
+      updatedAt: g.updatedAt || g.createdAt || null,
+      status: g.estado || 'ACTIVO',
+      usuarioUsername: actor,
+      usuarioNombre: actor ? `@${actor}` : SYSTEM_ACTOR_LABEL,
+      usuarioRol: esSistema ? 'SISTEMA' : 'ADMIN',
+      usuarioRolLabel: esSistema ? 'Sistema' : 'Usuario',
+      esSistema,
+      creadoPor: actor || SYSTEM_ACTOR_LABEL,
+      modificadoPor: g.modificadoPor || actor || SYSTEM_ACTOR_LABEL,
       rawRecord: g,
       specifications: [
         { label: 'ID del Grupo', value: g.id },
         { label: 'Nombre del Grupo', value: g.nombreGrupo },
-        { label: 'Taller / Curso Asociado', value: crs?.nombre || g.curso || 'Taller Cultural' },
-        { label: 'Cupo Máximo Autorizado', value: `${g.cupoMaximo || 25} estudiantes` },
-        { label: 'ID de Oferta Académica', value: g.ofertaId || 'N/A' },
-        { label: 'Observaciones', value: g.observaciones || 'Sin observaciones' }
+        { label: 'Taller / Curso Asociado', value: crs?.nombre || g.curso || 'Taller Cultural' }
       ]
     })
   })
 
-  // 4. HORARIOS
   ;(data.horarios || []).forEach(h => {
     const grp = (data.grupos || []).find(g => g.id === h.grupoId)
+    const actor = h.creadoPor || null
+    const esSistema = !actor
     logs.push({
       id: `HOR-${h.id}`,
       rawId: h.id,
@@ -157,28 +328,39 @@ const allAuditLogs = computed(() => {
       moduleIcon: Clock,
       color: '#0284c7',
       action: 'ASIGNACIÓN DE HORARIO',
-      title: `${h.diaSemana || 'Día'} · ${h.horaInicio || ''} - ${h.horaFin || ''}`,
-      subtitle: `Grupo: ${grp?.nombreGrupo || 'Grupo'} · Aula: ${h.aula || 'Aula Principal'}`,
+      tipoOperacion: 'CREACION',
+      title: `${h.dia || h.diaSemana || 'Día'} · ${h.horaInicio || ''} - ${h.horaFin || ''}`,
+      subtitle: `Grupo: ${grp?.nombreGrupo || 'Grupo'}`,
+      resumen: esSistema
+        ? `${SYSTEM_ACTOR_LABEL}: horario asignado al grupo ${grp?.nombreGrupo || `#${h.grupoId}`}`
+        : `${actor} asignó horario al grupo ${grp?.nombreGrupo || `#${h.grupoId}`}`,
       identifier: `HOR-#${h.id}`,
-      createdAt: h.createdAt || '2026-11-01T11:00:00',
-      updatedAt: h.updatedAt || h.createdAt || '2026-11-01T11:00:00',
+      createdAt: h.createdAt || null,
+      updatedAt: h.updatedAt || h.createdAt || null,
       status: 'VIGENTE',
+      usuarioUsername: actor,
+      usuarioNombre: actor ? `@${actor}` : SYSTEM_ACTOR_LABEL,
+      usuarioRol: esSistema ? 'SISTEMA' : 'ADMIN',
+      usuarioRolLabel: esSistema ? 'Sistema' : 'Usuario',
+      esSistema,
+      creadoPor: actor || SYSTEM_ACTOR_LABEL,
+      modificadoPor: h.modificadoPor || actor || SYSTEM_ACTOR_LABEL,
       rawRecord: h,
       specifications: [
         { label: 'ID Horario', value: h.id },
-        { label: 'Día de la Semana', value: h.diaSemana },
-        { label: 'Hora de Inicio', value: h.horaInicio },
-        { label: 'Hora de Finalización', value: h.horaFin },
-        { label: 'Aula / Salón', value: h.aula || 'Salón Principal' },
-        { label: 'Grupo Vinculado', value: grp?.nombreGrupo || `Grupo #${h.grupoId}` }
+        { label: 'Día', value: h.dia || h.diaSemana || 'N/A' },
+        { label: 'Horario', value: `${h.horaInicio || ''} - ${h.horaFin || ''}` },
+        { label: 'Grupo', value: grp?.nombreGrupo || `Grupo #${h.grupoId}` }
       ]
     })
   })
 
-  // 5. INSCRIPCIONES
   ;(data.inscripciones || []).forEach(i => {
     const al = (data.alumnos || []).find(a => a.id === i.alumnoId)
     const grp = (data.grupos || []).find(g => g.id === i.grupoId)
+    const actor = i.creadoPor || null
+    const esSistema = !actor
+    const alumnoNombre = i.alumno || (al ? `${al.nombre} ${al.apellidoPaterno}` : 'Alumno')
     logs.push({
       id: `INS-${i.id}`,
       rawId: i.id,
@@ -187,26 +369,37 @@ const allAuditLogs = computed(() => {
       moduleIcon: ClipboardList,
       color: '#059669',
       action: 'REGISTRO DE INSCRIPCIÓN',
-      title: `${i.alumno || (al ? `${al.nombre} ${al.apellidoPaterno}` : 'Alumno')} en ${grp?.nombreGrupo || 'Grupo'}`,
+      tipoOperacion: 'CREACION',
+      title: `${alumnoNombre} en ${grp?.nombreGrupo || 'Grupo'}`,
       subtitle: `Matrícula: ${i.matricula || al?.matricula || 'N/A'} · Fecha: ${i.fechaInscripcion || 'Reciente'}`,
+      resumen: esSistema
+        ? `${SYSTEM_ACTOR_LABEL}: inscripción de ${alumnoNombre}`
+        : `${actor} inscribió a ${alumnoNombre} en ${grp?.nombreGrupo || 'Grupo'}`,
       identifier: `FOLIO-${i.id}`,
-      createdAt: i.fechaInscripcion ? `${i.fechaInscripcion}T09:30:00` : (i.createdAt || '2026-11-01T12:00:00'),
-      updatedAt: i.updatedAt || i.createdAt || '2026-11-01T12:00:00',
+      createdAt: i.createdAt || (i.fechaInscripcion ? `${i.fechaInscripcion}T09:30:00` : null),
+      updatedAt: i.updatedAt || i.createdAt || null,
       status: i.estado || 'ACTIVA',
+      usuarioUsername: actor,
+      usuarioNombre: actor ? `@${actor}` : SYSTEM_ACTOR_LABEL,
+      usuarioRol: esSistema ? 'SISTEMA' : 'ADMIN',
+      usuarioRolLabel: esSistema ? 'Sistema' : 'Usuario',
+      esSistema,
+      creadoPor: actor || SYSTEM_ACTOR_LABEL,
+      modificadoPor: i.modificadoPor || actor || SYSTEM_ACTOR_LABEL,
       rawRecord: i,
       specifications: [
         { label: 'ID Inscripción', value: i.id },
-        { label: 'Alumno Inscrito', value: i.alumno || (al ? `${al.nombre} ${al.apellidoPaterno}` : 'Alumno') },
+        { label: 'Alumno Inscrito', value: alumnoNombre },
         { label: 'Matrícula', value: i.matricula || al?.matricula || 'N/A' },
-        { label: 'Taller / Grupo', value: grp?.nombreGrupo || `Grupo #${i.grupoId}` },
-        { label: 'Fecha Oficial de Inscripción', value: i.fechaInscripcion || 'No registrada' },
-        { label: 'Estado de Matrícula', value: i.estado || 'ACTIVA' }
+        { label: 'Grupo', value: grp?.nombreGrupo || `Grupo #${i.grupoId}` },
+        { label: 'Estado', value: i.estado || 'ACTIVA' }
       ]
     })
   })
 
-  // 6. PAGOS Y COBROS
   ;(data.pagos || []).forEach(p => {
+    const actor = p.creadoPor || null
+    const esSistema = !actor
     logs.push({
       id: `PAG-${p.id}`,
       rawId: p.id,
@@ -215,27 +408,37 @@ const allAuditLogs = computed(() => {
       moduleIcon: CreditCard,
       color: '#16a34a',
       action: p.estado === 'PAGADO' ? 'PAGO LIQUIDADO' : 'COBRO REGISTRADO',
+      tipoOperacion: 'PAGO',
       title: `${p.tipoPago || 'PAGO'} · $${Number(p.monto || 0).toLocaleString()} MXN`,
       subtitle: `Alumno: ${p.alumno || 'Alumno'} · Periodo: ${p.periodo || 'General'}`,
+      resumen: esSistema
+        ? `${SYSTEM_ACTOR_LABEL}: ${p.tipoPago || 'Pago'} por $${Number(p.monto || 0).toFixed(2)} MXN`
+        : `${actor} registró ${p.tipoPago || 'pago'} por $${Number(p.monto || 0).toFixed(2)} MXN`,
       identifier: `RECIBO-#${p.id}`,
-      createdAt: p.fechaPago ? `${p.fechaPago}T10:00:00` : (p.createdAt || '2026-11-01T13:00:00'),
-      updatedAt: p.updatedAt || p.createdAt || '2026-11-01T13:00:00',
+      createdAt: p.createdAt || (p.fechaPago ? `${p.fechaPago}T10:00:00` : null),
+      updatedAt: p.updatedAt || p.createdAt || null,
       status: p.estado || 'PENDIENTE',
+      usuarioUsername: actor,
+      usuarioNombre: actor ? `@${actor}` : SYSTEM_ACTOR_LABEL,
+      usuarioRol: esSistema ? 'SISTEMA' : 'ADMIN',
+      usuarioRolLabel: esSistema ? 'Sistema' : 'Usuario',
+      esSistema,
+      creadoPor: actor || SYSTEM_ACTOR_LABEL,
+      modificadoPor: p.modificadoPor || actor || SYSTEM_ACTOR_LABEL,
       rawRecord: p,
       specifications: [
-        { label: 'ID Recibo de Pago', value: p.id },
-        { label: 'Concepto / Tipo de Pago', value: p.tipoPago },
+        { label: 'ID Recibo', value: p.id },
+        { label: 'Concepto', value: p.tipoPago || 'N/A' },
         { label: 'Monto Total', value: `$${Number(p.monto || 0).toFixed(2)} MXN` },
-        { label: 'Periodo de Cobertura', value: p.periodo || 'General' },
-        { label: 'Fecha de Pago', value: p.fechaPago || 'Pendiente' },
-        { label: 'Fecha de Vencimiento', value: p.fechaVencimiento || 'No aplica' },
-        { label: 'Estado del Pago', value: p.estado || 'PENDIENTE' }
+        { label: 'Periodo', value: p.periodo || 'General' },
+        { label: 'Estado', value: p.estado || 'PENDIENTE' }
       ]
     })
   })
 
-  // 7. SEGURIDAD Y USUARIOS
   ;(data.usuarios || []).forEach(u => {
+    const actor = u.creadoPor || null
+    const esSistema = !actor
     logs.push({
       id: `USR-${u.id}`,
       rawId: u.id,
@@ -244,26 +447,41 @@ const allAuditLogs = computed(() => {
       moduleIcon: ShieldCheck,
       color: '#dc2626',
       action: u.debeCambiarPassword ? 'CLAVE PENDIENTE DE CAMBIO' : 'USUARIO ACTIVO',
+      tipoOperacion: 'SEGURIDAD',
       title: `Usuario: @${u.nombreUsuario}`,
-      subtitle: `Rol: ${String(u.rol || '').replace('ROLE_', '')} · Acceso seguro al sistema`,
+      subtitle: `Rol: ${String(u.rol || '').replace('ROLE_', '')} · Acceso al sistema`,
+      resumen: esSistema
+        ? `${SYSTEM_ACTOR_LABEL}: cuenta @${u.nombreUsuario}`
+        : `${actor} registró la cuenta @${u.nombreUsuario}`,
       identifier: `USR-#${u.id}`,
-      createdAt: u.createdAt || '2026-11-01T08:00:00',
-      updatedAt: u.updatedAt || u.createdAt || '2026-11-01T08:00:00',
+      createdAt: u.createdAt || null,
+      updatedAt: u.updatedAt || u.createdAt || null,
       status: u.estado || 'ACTIVO',
+      usuarioUsername: actor,
+      usuarioNombre: actor ? `@${actor}` : SYSTEM_ACTOR_LABEL,
+      usuarioRol: esSistema ? 'SISTEMA' : 'ADMIN',
+      usuarioRolLabel: esSistema ? 'Sistema' : 'Usuario',
+      esSistema,
+      creadoPor: actor || SYSTEM_ACTOR_LABEL,
+      modificadoPor: u.modificadoPor || actor || SYSTEM_ACTOR_LABEL,
       rawRecord: u,
       specifications: [
         { label: 'ID de Usuario', value: u.id },
         { label: 'Nombre de Usuario', value: u.nombreUsuario },
-        { label: 'Rol Asignado (RBAC)', value: String(u.rol || '').replace('ROLE_', '') },
-        { label: 'Estado de la Cuenta', value: u.estado || 'ACTIVO' },
-        { label: 'Debe Cambiar Contraseña', value: u.debeCambiarPassword ? 'SÍ (Obligatorio en primer acceso)' : 'NO (Actualizada)' },
-        { label: 'Cifrado de Clave', value: 'BCrypt Salted Hash (Resguardado)' }
+        { label: 'Rol Asignado', value: String(u.rol || '').replace('ROLE_', '') },
+        { label: 'Estado', value: u.estado || 'ACTIVO' }
       ]
     })
   })
 
-  // Ordenar cronológicamente (más recientes primero)
-  return logs.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+  return logs.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+})
+
+const allAuditLogs = computed(() => {
+  if (hasLoadedFromApi.value) {
+    return backendEvents.value
+  }
+  return fallbackAuditLogs.value
 })
 
 // Counts per tab
@@ -281,6 +499,30 @@ const tabCounts = computed(() => {
   }
 })
 
+function matchesActionFilter(item, filterValue) {
+  if (filterValue === 'ALL') return true
+  const actionUp = String(item.action || '').toUpperCase()
+  const tipoUp = String(item.tipoOperacion || '').toUpperCase()
+  switch (filterValue) {
+    case 'ALTA':
+      return tipoUp === 'CREACION' || actionUp.includes('ALTA') || actionUp.includes('REGISTRO')
+    case 'ACTUALIZACION':
+      return tipoUp === 'ACTUALIZACION' || actionUp.includes('ACTUALIZ') || actionUp.includes('REACTIV')
+    case 'ELIMINACION':
+      return tipoUp === 'ELIMINACION' || actionUp.includes('BAJA') || actionUp.includes('ELIMIN') || actionUp.includes('DESACTIV')
+    case 'IMPORTACION':
+      return tipoUp === 'IMPORTACION' || actionUp.includes('IMPORTAC')
+    case 'CONFIGURACIÓN':
+      return actionUp.includes('CONFIGURAC') || actionUp.includes('ASIGNAC')
+    case 'PAGO':
+      return tipoUp === 'PAGO' || actionUp.includes('PAGO') || actionUp.includes('COBRO')
+    case 'SEGURIDAD':
+      return tipoUp === 'SEGURIDAD' || item.module === 'SEGURIDAD'
+    default:
+      return actionUp.includes(filterValue) || tipoUp === filterValue
+  }
+}
+
 // Filtered list according to tab, search and action
 const filteredLogs = computed(() => {
   let list = allAuditLogs.value
@@ -290,17 +532,25 @@ const filteredLogs = computed(() => {
   }
 
   if (actionFilter.value !== 'ALL') {
-    list = list.filter(l => l.action.includes(actionFilter.value))
+    list = list.filter(l => matchesActionFilter(l, actionFilter.value))
   }
 
   const q = search.value.trim().toLowerCase()
   if (q) {
     list = list.filter(l =>
-      l.title.toLowerCase().includes(q) ||
-      l.subtitle.toLowerCase().includes(q) ||
-      l.identifier.toLowerCase().includes(q) ||
-      l.moduleLabel.toLowerCase().includes(q) ||
-      l.status.toLowerCase().includes(q)
+      String(l.title || '').toLowerCase().includes(q) ||
+      String(l.subtitle || '').toLowerCase().includes(q) ||
+      String(l.resumen || '').toLowerCase().includes(q) ||
+      String(l.identifier || '').toLowerCase().includes(q) ||
+      String(l.moduleLabel || '').toLowerCase().includes(q) ||
+      String(l.action || '').toLowerCase().includes(q) ||
+      String(l.status || '').toLowerCase().includes(q) ||
+      String(l.usuarioUsername || '').toLowerCase().includes(q) ||
+      String(l.usuarioNombre || '').toLowerCase().includes(q) ||
+      String(l.usuarioRol || '').toLowerCase().includes(q) ||
+      String(l.usuarioRolLabel || '').toLowerCase().includes(q) ||
+      String(l.creadoPor || '').toLowerCase().includes(q) ||
+      String(l.modificadoPor || '').toLowerCase().includes(q)
     )
   }
 
@@ -340,16 +590,27 @@ function copyJsonToClipboard() {
 <template>
   <div class="feature-view">
     <!-- Header Row -->
-    <div class="page-title">
+    <div class="page-title bitacora-header-row">
       <div class="title-with-icon">
         <div class="title-icon">
           <Database :size="24" :stroke-width="2" />
         </div>
         <div>
           <h1>Bitácora de Actividad</h1>
-          <p>Auditoría y trazabilidad en tiempo real de registros y cambios en la base de datos</p>
+          <p>Auditoría y trazabilidad de registros, cambios y usuarios responsables en el sistema</p>
         </div>
       </div>
+
+      <button
+        type="button"
+        class="refresh-bitacora-btn"
+        :disabled="isLoading"
+        title="Recargar eventos de auditoría"
+        @click="loadBitacora(true)"
+      >
+        <RefreshCw :size="15" :class="{ spinning: isLoading }" />
+        <span>{{ isLoading ? 'Actualizando...' : 'Actualizar' }}</span>
+      </button>
     </div>
 
     <!-- TABS DE NAVEGACIÓN EXCLUSIVOS POR MÓDULO -->
@@ -442,7 +703,7 @@ function copyJsonToClipboard() {
         <input
           v-model="search"
           type="text"
-          placeholder="Buscar evento por nombre, matrícula, RFC, folio o identificador..."
+          placeholder="Buscar evento por usuario responsable, rol, nombre, matrícula, RFC, folio o identificador..."
           class="search-input"
         />
       </div>
@@ -453,23 +714,28 @@ function copyJsonToClipboard() {
           <select v-model="actionFilter">
             <option value="ALL">Todas las acciones</option>
             <option value="ALTA">Altas y Registros</option>
+            <option value="ACTUALIZACION">Actualizaciones</option>
+            <option value="ELIMINACION">Bajas y Eliminaciones</option>
+            <option value="IMPORTACION">Importaciones Masivas</option>
             <option value="CONFIGURACIÓN">Configuraciones</option>
             <option value="PAGO">Pagos y Cobros</option>
+            <option value="SEGURIDAD">Seguridad y Accesos</option>
           </select>
         </div>
       </div>
     </div>
 
     <!-- TABLA AUDITORÍA Y MONITOREO GENERAL -->
-    <div class="table-container" style="margin-top: 14px;">
-      <table class="modern-table">
+    <div class="table-container bitacora-table-wrapper" style="margin-top: 14px;">
+      <table class="modern-table bitacora-table">
         <thead>
           <tr>
             <th>Módulo / Área</th>
+            <th>Realizado Por</th>
             <th>Tipo de Registro / Acción</th>
             <th>Elemento en Base de Datos</th>
             <th>Identificador Único</th>
-            <th>Fecha de Creación</th>
+            <th>Fecha y Hora</th>
             <th>Estado</th>
             <th style="text-align: right; padding-right: 20px;">Acción</th>
           </tr>
@@ -489,6 +755,32 @@ function copyJsonToClipboard() {
               </div>
             </td>
 
+            <!-- Realizado Por (Usuario Responsable) -->
+            <td>
+              <div class="actor-cell">
+                <div class="actor-avatar" :class="{ 'is-system': item.esSistema }">
+                  <Bot v-if="item.esSistema" :size="14" />
+                  <UserCheck v-else :size="14" />
+                </div>
+                <div class="actor-info">
+                  <div class="actor-top-line">
+                    <strong class="actor-primary">
+                      {{ item.esSistema ? item.usuarioNombre : `@${item.usuarioUsername}` }}
+                    </strong>
+                    <span class="role-badge" :class="getRoleBadgeClass(item.usuarioRol, item.esSistema)">
+                      {{ item.usuarioRolLabel }}
+                    </span>
+                  </div>
+                  <small
+                    v-if="!item.esSistema && item.usuarioNombre && item.usuarioNombre !== item.usuarioUsername && item.usuarioNombre !== `@${item.usuarioUsername}`"
+                    class="actor-fullname"
+                  >
+                    {{ item.usuarioNombre }}
+                  </small>
+                </div>
+              </div>
+            </td>
+
             <!-- Acción -->
             <td>
               <strong class="action-text">{{ item.action }}</strong>
@@ -498,7 +790,8 @@ function copyJsonToClipboard() {
             <td>
               <div class="log-title-cell">
                 <strong>{{ item.title }}</strong>
-                <small class="cell-sub">{{ item.subtitle }}</small>
+                <small v-if="item.subtitle" class="cell-sub">{{ item.subtitle }}</small>
+                <small v-if="item.resumen" class="cell-summary">{{ item.resumen }}</small>
               </div>
             </td>
 
@@ -507,7 +800,7 @@ function copyJsonToClipboard() {
               <span class="code-pill">{{ item.identifier }}</span>
             </td>
 
-            <!-- Fecha de Creación -->
+            <!-- Fecha y Hora -->
             <td>
               <div class="date-cell">
                 <Calendar :size="13" class="icon-muted" />
@@ -520,9 +813,9 @@ function copyJsonToClipboard() {
               <span
                 class="status"
                 :class="{
-                  paid: item.status === 'PAGADO' || item.status === 'ACTIVO' || item.status === 'DISPONIBLE' || item.status === 'VIGENTE' || item.status === 'ACTIVA',
-                  inactive: item.status === 'INACTIVO' || item.status === 'BAJA' || item.status === 'VENCIDO',
-                  pending: item.status === 'PENDIENTE'
+                  paid: ['PAGADO', 'ACTIVO', 'DISPONIBLE', 'VIGENTE', 'ACTIVA', 'COMPLETADO'].includes(item.status),
+                  inactive: ['INACTIVO', 'BAJA', 'VENCIDO', 'ELIMINADO', 'CANCELADO'].includes(item.status),
+                  pending: ['PENDIENTE', 'CON OBSERVACIONES'].includes(item.status)
                 }"
               >
                 {{ item.status }}
@@ -534,7 +827,7 @@ function copyJsonToClipboard() {
               <button
                 type="button"
                 class="inspect-btn"
-                title="Inspeccionar especificaciones técnicas del registro"
+                title="Inspeccionar trazabilidad y especificaciones técnicas del registro"
                 @click="inspectRecord(item)"
               >
                 <Eye :size="15" />
@@ -544,11 +837,11 @@ function copyJsonToClipboard() {
           </tr>
 
           <tr v-if="filteredLogs.length === 0">
-            <td colspan="7" class="empty-state-cell">
+            <td colspan="8" class="empty-state-cell">
               <div class="empty-box">
                 <CheckCircle2 :size="32" style="color: #64748b;" />
                 <strong>No se encontraron registros de auditoría</strong>
-                <span>No hay eventos que coincidan con la categoría o filtros seleccionados.</span>
+                <span>No hay eventos que coincidan con la categoría, usuario responsable o filtros seleccionados.</span>
               </div>
             </td>
           </tr>
@@ -581,6 +874,36 @@ function copyJsonToClipboard() {
         </div>
 
         <div class="inspection-modal-body">
+          <!-- Tarjeta Destacada: Trazabilidad del Responsable -->
+          <div class="traceability-banner" :class="{ 'is-system': inspectedItem.esSistema }">
+            <div class="traceability-left">
+              <div class="traceability-avatar" :class="{ 'is-system': inspectedItem.esSistema }">
+                <Bot v-if="inspectedItem.esSistema" :size="18" />
+                <UserCheck v-else :size="18" />
+              </div>
+              <div class="traceability-text">
+                <div class="traceability-actor-row">
+                  <span class="traceability-label">Realizado por:</span>
+                  <strong class="traceability-name">{{ inspectedItem.usuarioNombre }}</strong>
+                  <span v-if="!inspectedItem.esSistema && inspectedItem.usuarioUsername" class="traceability-handle">
+                    (@{{ inspectedItem.usuarioUsername }})
+                  </span>
+                  <span class="role-badge" :class="getRoleBadgeClass(inspectedItem.usuarioRol, inspectedItem.esSistema)">
+                    {{ inspectedItem.usuarioRolLabel }}
+                  </span>
+                </div>
+                <p class="traceability-summary">
+                  <Activity :size="13" />
+                  <span>{{ inspectedItem.resumen || `${inspectedItem.action}: ${inspectedItem.title}` }}</span>
+                </p>
+              </div>
+            </div>
+            <div class="traceability-timestamp">
+              <Calendar :size="13" />
+              <span>{{ formatDate(inspectedItem.createdAt) }}</span>
+            </div>
+          </div>
+
           <!-- Pestañas internas de inspección -->
           <div class="inspection-subtabs">
             <button
@@ -624,8 +947,32 @@ function copyJsonToClipboard() {
           <!-- TAB 2: AUDITORÍA DE BASE DE DATOS -->
           <div v-else-if="activeInspectionTab === 'AUDITORIA'" class="audit-meta-panel">
             <div class="audit-meta-item">
+              <span class="meta-label">Usuario Responsable del Evento:</span>
+              <strong class="meta-value">
+                {{ inspectedItem.esSistema ? inspectedItem.usuarioNombre : `${inspectedItem.usuarioNombre} (@${inspectedItem.usuarioUsername})` }}
+              </strong>
+            </div>
+
+            <div class="audit-meta-item">
+              <span class="meta-label">Rol del Responsable:</span>
+              <span class="role-badge" :class="getRoleBadgeClass(inspectedItem.usuarioRol, inspectedItem.esSistema)">
+                {{ inspectedItem.usuarioRolLabel }}
+              </span>
+            </div>
+
+            <div class="audit-meta-item">
+              <span class="meta-label">Creado por (creado_por):</span>
+              <strong class="meta-value">{{ inspectedItem.creadoPor || SYSTEM_ACTOR_LABEL }}</strong>
+            </div>
+
+            <div class="audit-meta-item">
+              <span class="meta-label">Última modificación por (modificado_por):</span>
+              <strong class="meta-value">{{ inspectedItem.modificadoPor || SYSTEM_ACTOR_LABEL }}</strong>
+            </div>
+
+            <div class="audit-meta-item">
               <span class="meta-label">ID Primario (Clave Autoincremental BD):</span>
-              <strong class="meta-value">#{{ inspectedItem.rawId }}</strong>
+              <strong class="meta-value">#{{ inspectedItem.rawId ?? 'N/A' }}</strong>
             </div>
 
             <div class="audit-meta-item">
@@ -634,7 +981,7 @@ function copyJsonToClipboard() {
             </div>
 
             <div class="audit-meta-item">
-              <span class="meta-label">Fecha y Hora de Creación (createdAt):</span>
+              <span class="meta-label">Fecha y Hora de Registro (createdAt):</span>
               <strong class="meta-value">{{ formatDate(inspectedItem.createdAt) }}</strong>
             </div>
 
@@ -652,7 +999,7 @@ function copyJsonToClipboard() {
           <!-- TAB 3: JSON RAW DE BASE DE DATOS -->
           <div v-else-if="activeInspectionTab === 'JSON'" class="json-viewer-container">
             <div class="json-actions-bar">
-              <span>Estructura de entidad serializada:</span>
+              <span>Estructura de auditoría y entidad serializada:</span>
               <button type="button" class="copy-btn" @click="copyJsonToClipboard">
                 <Check v-if="isCopied" :size="14" />
                 <Copy v-else :size="14" />
@@ -678,6 +1025,49 @@ function copyJsonToClipboard() {
 </template>
 
 <style scoped>
+.bitacora-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.refresh-bitacora-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.refresh-bitacora-btn:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.refresh-bitacora-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.spinning {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .audit-tabs-bar {
   display: flex;
   align-items: center;
@@ -727,6 +1117,14 @@ function copyJsonToClipboard() {
   color: #4338ca;
 }
 
+.bitacora-table-wrapper {
+  overflow-x: auto;
+}
+
+.bitacora-table {
+  min-width: 1060px;
+}
+
 .module-badge-tag {
   display: inline-flex;
   align-items: center;
@@ -740,16 +1138,127 @@ function copyJsonToClipboard() {
   white-space: nowrap;
 }
 
-.action-text {
+/* Actor (Realizado Por) Column */
+.actor-cell {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 175px;
+}
+
+.actor-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #eef2ff;
+  color: #4338ca;
+  flex-shrink: 0;
+  border: 1px solid #c7d2fe;
+}
+
+.actor-avatar.is-system {
+  background: #f1f5f9;
+  color: #64748b;
+  border-color: #cbd5e1;
+}
+
+.actor-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.actor-top-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.actor-primary {
   font-size: 12.5px;
+  color: #0f172a;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.actor-fullname {
+  font-size: 11.5px;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+}
+
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+.role-super-admin {
+  background: #eef2ff;
+  color: #4338ca;
+  border: 1px solid #c7d2fe;
+}
+
+.role-supervisor {
+  background: #ecfeff;
+  color: #0e7490;
+  border: 1px solid #a5f3fc;
+}
+
+.role-admin {
+  background: #f5f3ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+}
+
+.role-docente {
+  background: #fff7ed;
+  color: #c2410c;
+  border: 1px solid #fed7aa;
+}
+
+.role-alumno {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.role-system {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.action-text {
+  font-size: 12px;
   color: #334155;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.25px;
 }
 
 .log-title-cell {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  max-width: 320px;
+}
+
+.cell-summary {
+  font-size: 11.5px;
+  color: #4338ca;
+  font-weight: 500;
 }
 
 .code-pill {
@@ -760,6 +1269,7 @@ function copyJsonToClipboard() {
   padding: 3px 8px;
   border-radius: 6px;
   color: #0f172a;
+  white-space: nowrap;
 }
 
 .date-cell {
@@ -768,6 +1278,7 @@ function copyJsonToClipboard() {
   gap: 6px;
   font-size: 12.5px;
   color: #475569;
+  white-space: nowrap;
 }
 
 .inspect-btn {
@@ -783,6 +1294,7 @@ function copyJsonToClipboard() {
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .inspect-btn:hover {
@@ -804,7 +1316,7 @@ function copyJsonToClipboard() {
 
 /* INSPECTION MODAL */
 .inspection-modal-card {
-  max-width: 820px;
+  max-width: 840px;
   overflow: hidden;
 }
 
@@ -819,9 +1331,105 @@ function copyJsonToClipboard() {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-height: 72vh;
+  max-height: 74vh;
   overflow-y: auto;
   overflow-x: hidden;
+}
+
+/* Traceability Banner inside Modal */
+.traceability-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #eef2ff 0%, #f8fafc 100%);
+  border: 1px solid #c7d2fe;
+  flex-wrap: wrap;
+}
+
+.traceability-banner.is-system {
+  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+  border-color: #cbd5e1;
+}
+
+.traceability-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.traceability-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #4f46e5;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.traceability-avatar.is-system {
+  background: #64748b;
+}
+
+.traceability-text {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.traceability-actor-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.traceability-label {
+  color: #64748b;
+  font-weight: 600;
+}
+
+.traceability-name {
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.traceability-handle {
+  color: #4338ca;
+  font-family: monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.traceability-summary {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #334155;
+}
+
+.traceability-timestamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
 }
 
 .inspection-subtabs {
@@ -829,6 +1437,7 @@ function copyJsonToClipboard() {
   gap: 8px;
   border-bottom: 1px solid #e2e8f0;
   padding-bottom: 8px;
+  flex-wrap: wrap;
 }
 
 .subtab-btn {
@@ -890,18 +1499,20 @@ function copyJsonToClipboard() {
 .audit-meta-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .audit-meta-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px 14px;
+  gap: 12px;
+  padding: 11px 14px;
   background: #f8fafc;
   border-radius: 10px;
   border: 1px solid #e2e8f0;
   font-size: 13px;
+  flex-wrap: wrap;
 }
 
 .meta-label {

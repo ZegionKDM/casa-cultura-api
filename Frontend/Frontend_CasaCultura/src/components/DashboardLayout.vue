@@ -1,7 +1,8 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { clearStoredSession } from '../services/apiService'
+import { syncRealtimeConnection } from '../services/realtimeSyncService.js'
 import AppSidebar from './common/AppSidebar.vue'
 import AppTopbar from './common/AppTopbar.vue'
 
@@ -91,6 +92,10 @@ function toggleMenu() {
   menuOpen.value = false
   sidebarCollapsed.value = !sidebarCollapsed.value
 }
+
+onMounted(() => {
+  syncRealtimeConnection()
+})
 </script>
 
 <template>
@@ -126,7 +131,11 @@ function toggleMenu() {
         @toggle-menu="toggleMenu"
         @go-home="emit('navigate', 'resumen')"
         @logout="logout"
-      />
+      >
+        <template v-if="$slots['topbar-actions']" #actions>
+          <slot name="topbar-actions" />
+        </template>
+      </AppTopbar>
 
       <!-- VIEW SLOT -->
       <main class="dashboard-content">

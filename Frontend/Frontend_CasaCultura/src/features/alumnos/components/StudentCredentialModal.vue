@@ -1,7 +1,8 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { QrCode as QrIcon, Info, X, User, Calendar } from 'lucide-vue-next'
 import QRCode from 'qrcode'
+import { resolveMediaUrl } from '../../../utils/mediaUrl.js'
 
 const props = defineProps({
   show: {
@@ -29,6 +30,9 @@ function onBackdropMouseUp(e) {
 
 const qrDataUrl = ref('')
 const selectedVigencia = ref('Ciclo 2026-A')
+const photoLoadError = ref(false)
+const resolvedPhotoSrc = computed(() => resolveMediaUrl(props.credentialInfo?.fotoUrl))
+const isInactive = computed(() => ['INACTIVO', 'BAJA'].includes(props.credentialInfo?.estado))
 
 function calculateDefaultVigencia(info) {
   if (info?.vigencia) return info.vigencia
@@ -41,6 +45,7 @@ function calculateDefaultVigencia(info) {
 watch(
   () => props.credentialInfo,
   async (newInfo) => {
+    photoLoadError.value = false
     if (newInfo) {
       selectedVigencia.value = calculateDefaultVigencia(newInfo)
       // Generar código QR único para la credencial
@@ -95,7 +100,7 @@ watch(
           </select>
         </div>
 
-        <div class="credential-preview printable-card">
+        <div class="credential-preview printable-card" :class="{ 'is-inactive': isInactive }">
           <div class="cred-header">
             <h4>CASA DE LA CULTURA DE TLAXIACO</h4>
             <span>Credencial Digital Estudiantil</span>
@@ -104,10 +109,12 @@ watch(
           <div class="cred-body">
             <div class="cred-photo-box">
               <img
-                v-if="credentialInfo.fotoUrl"
-                :src="credentialInfo.fotoUrl"
+                v-if="resolvedPhotoSrc && !photoLoadError"
+                :src="resolvedPhotoSrc"
                 alt="Fotografía del alumno"
                 class="cred-photo-img"
+                @load="photoLoadError = false"
+                @error="photoLoadError = true"
               />
               <div v-else class="cred-photo-placeholder">
                 <User :size="36" />
@@ -131,8 +138,18 @@ watch(
               <strong class="student-name-title">{{ credentialInfo.nombreCompleto || credentialInfo.alumno || (credentialInfo.nombre + ' ' + (credentialInfo.apellidoPaterno || '')) }}</strong>
               <p><strong>Matrícula:</strong> {{ credentialInfo.matricula }}</p>
               <p><strong>Vigencia:</strong> {{ selectedVigencia }}</p>
-              <span class="cred-badge">ESTUDIANTE ACTIVO</span>
+              <span class="cred-badge" :class="{ inactive: isInactive }">
+                {{ isInactive ? 'INACTIVO / BAJA' : 'ESTUDIANTE ACTIVO' }}
+              </span>
             </div>
+          </div>
+        </div>
+
+        <div v-if="isInactive" class="cred-inactive-alert">
+          <Info :size="18" class="inactive-alert-icon" />
+          <div class="notice-content">
+            <strong>Credencial Inactiva (Alumno dado de baja)</strong>
+            <p>Este alumno se encuentra actualmente en estatus <strong>INACTIVO / BAJA</strong>. El registro de asistencia mediante escáner QR o pase manual está bloqueado hasta que sea reactivado.</p>
           </div>
         </div>
 
@@ -384,6 +401,47 @@ watch(
   margin-top: 6px;
   width: fit-content;
   letter-spacing: 0.5px;
+}
+
+.cred-badge.inactive {
+  background: #fee2e2 !important;
+  color: #b91c1c !important;
+  border: 1px solid #fca5a5 !important;
+}
+
+.credential-preview.is-inactive {
+  border-color: #fca5a5;
+  box-shadow: 0 4px 14px rgba(185, 28, 28, 0.12);
+}
+
+.cred-inactive-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 12.5px;
+}
+
+.cred-inactive-alert .inactive-alert-icon {
+  color: #dc2626;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.cred-inactive-alert strong {
+  display: block;
+  margin-bottom: 2px;
+  color: #991b1b;
+}
+
+.cred-inactive-alert p {
+  margin: 0;
+  color: #7f1d1d;
+  line-height: 1.4;
 }
 
 .cred-actions {

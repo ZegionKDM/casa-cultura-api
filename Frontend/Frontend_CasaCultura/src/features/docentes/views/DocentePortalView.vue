@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import DashboardLayout from '../../../components/DashboardLayout.vue'
 import UserConfigSettings from '../../../components/common/UserConfigSettings.vue'
+import { useRealtimeSync } from '../../../composables/useRealtimeSync.js'
 import {
   getTeacherDashboard,
   getTeacherProfile,
@@ -235,35 +236,47 @@ watch(attendanceGroup, () => {
   }
 })
 
+function isRosterStudentInactive(student) {
+  return ['INACTIVO', 'BAJA'].includes(student?.estadoAlumno)
+}
+
 function markAllPresent() {
   groupRoster.value.forEach(item => {
-    item.selectedState = 'PRESENTE'
+    if (!isRosterStudentInactive(item)) {
+      item.selectedState = 'PRESENTE'
+    }
   })
 }
 
 const rosterStats = computed(() => {
-  const total = groupRoster.value.length
-  const presentes = groupRoster.value.filter(s => s.selectedState === 'PRESENTE').length
-  const retardos = groupRoster.value.filter(s => s.selectedState === 'RETARDO').length
-  const faltas = groupRoster.value.filter(s => s.selectedState === 'FALTA').length
-  return { total, presentes, retardos, faltas }
+  const activeStudents = groupRoster.value.filter(s => !isRosterStudentInactive(s))
+  const total = activeStudents.length
+  const presentes = activeStudents.filter(s => s.selectedState === 'PRESENTE').length
+  const retardos = activeStudents.filter(s => s.selectedState === 'RETARDO').length
+  const faltas = activeStudents.filter(s => s.selectedState === 'FALTA').length
+  const inactivos = groupRoster.value.length - total
+  return { total, presentes, retardos, faltas, inactivos }
 })
 
 async function submitBatchAttendance() {
+  errorMessage.value = ''
   if (!attendanceGroup.value) {
-    alert('Selecciona un grupo.')
+    errorMessage.value = 'Selecciona un grupo.'
     return
   }
   if (!selectedScheduleId.value) {
-    alert('Selecciona un bloque de horario para la sesión.')
+    errorMessage.value = 'Selecciona un bloque de horario para la sesión.'
     return
   }
   if (!attendanceDate.value) {
-    alert('Selecciona una fecha.')
+    errorMessage.value = 'Selecciona una fecha.'
     return
   }
-  if (groupRoster.value.length === 0) {
-    alert('No hay alumnos inscritos en este grupo.')
+  const activeRoster = groupRoster.value.filter(s => !isRosterStudentInactive(s))
+  if (activeRoster.length === 0) {
+    errorMessage.value = groupRoster.value.length > 0
+      ? 'Asistencia bloqueada: todos los alumnos de este grupo se encuentran dados de baja (INACTIVO).'
+      : 'No hay alumnos inscritos en este grupo.'
     return
   }
 
@@ -273,16 +286,19 @@ async function submitBatchAttendance() {
       grupoId: Number(attendanceGroup.value),
       horarioId: Number(selectedScheduleId.value),
       fecha: attendanceDate.value,
-      asistencias: groupRoster.value.map(s => ({
+      asistencias: activeRoster.map(s => ({
         inscripcionId: s.inscripcionId,
         estado: s.selectedState
       }))
     }
     const res = await saveBatchAttendance(attendanceGroup.value, payload)
-    showNotification(`¡Pase de lista guardado con éxito! (${res.presentes} presentes, ${res.retardos} retardos, ${res.faltas} faltas).`)
+    showNotification(
+      res?.mensaje ||
+      `¡Pase de lista guardado con éxito! (${res.presentes} presentes, ${res.retardos} retardos, ${res.faltas} faltas).`
+    )
     await loadTeacherData()
   } catch (err) {
-    alert(err.message || 'Error al guardar el pase de lista.')
+    errorMessage.value = err.message || 'Error al guardar el pase de lista.'
   } finally {
     isSavingAttendance.value = false
   }
@@ -303,7 +319,7 @@ async function submitQrAttendance() {
   isSubmittingQr.value = true
   try {
     const res = await scanQrAttendance({
-      codigoQr: code
+      credential: code
     })
     qrResult.value = res
     qrInput.value = ''
@@ -407,8 +423,53 @@ const totalWeeklyHours = computed(() => {
   return Math.round((totalMinutes / 60) * 10) / 10
 })
 
+const DOCENTE_SYNC_MODULES = [
+  'ASISTENCIAS',
+  'INSCRIPCIONES',
+  'GRUPOS',
+  'TALLERES',
+  'HORARIOS',
+  'ALUMNOS',
+  'DOCENTES',
+]
+
+const { subscribe: subscribeRealtime } = useRealtimeSync()
+
+async function refreshTeacherPortalSilently(changedModules = []) {
+  try {
+    const dashboard = await getTeacherDashboard()
+    teacherData.docente = dashboard.docente
+    teacherData.estadisticas = dashboard.estadisticas || teacherData.estadisticas
+    teacherData.grupos = dashboard.grupos || []
+    teacherData.clasesHoy = dashboard.clasesHoy || []
+    teacherData.horariosSemana = dashboard.horariosSemana || []
+    teacherData.asistenciasRecientes = dashboard.asistenciasRecientes || []
+
+    if (teacherData.grupos.length > 0 && !attendanceGroup.value) {
+      attendanceGroup.value = teacherData.grupos[0].id
+    }
+
+    if (activeTab.value === 'alumnos' && (changedModules.includes('ALUMNOS') || changedModules.includes('INSCRIPCIONES') || changedModules.includes('GRUPOS'))) {
+      allStudents.value = await getAllTeacherStudents()
+    }
+
+    // No sobrescribir groupRoster mientras el docente está pasando lista manualmente (attendanceMode === 'lista')
+    if (activeTab.value === 'asistencias' && attendanceMode.value === 'historial' && attendanceGroup.value) {
+      groupAttendanceHistory.value = await getTeacherGroupAttendance(attendanceGroup.value)
+    }
+  } catch (err) {
+    console.warn('[DocentePortalView] Advertencia en actualización silenciosa:', err)
+  }
+}
+
 onMounted(() => {
   loadTeacherData()
+  subscribeRealtime(
+    ({ modules }) => {
+      refreshTeacherPortalSilently(modules)
+    },
+    { modules: DOCENTE_SYNC_MODULES, debounceMs: 300, deferWhenModalOpen: true }
+  )
 })
 </script>
 
@@ -1058,10 +1119,13 @@ onMounted(() => {
           <div v-else class="panel">
             <div class="roster-top-bar">
               <div class="roster-metrics">
-                <span class="count-chip">Total: <strong>{{ rosterStats.total }}</strong></span>
+                <span class="count-chip">Activos: <strong>{{ rosterStats.total }}</strong></span>
                 <span class="count-chip green">Presentes: <strong>{{ rosterStats.presentes }}</strong></span>
                 <span class="count-chip amber">Retardos: <strong>{{ rosterStats.retardos }}</strong></span>
                 <span class="count-chip red">Faltas: <strong>{{ rosterStats.faltas }}</strong></span>
+                <span v-if="rosterStats.inactivos > 0" class="count-chip red">
+                  Bloqueados (Baja): <strong>{{ rosterStats.inactivos }}</strong>
+                </span>
               </div>
 
               <button
@@ -1079,9 +1143,9 @@ onMounted(() => {
                 :key="student.inscripcionId"
                 class="roster-item-card"
                 :class="{
-                  'border-green': student.selectedState === 'PRESENTE',
-                  'border-amber': student.selectedState === 'RETARDO',
-                  'border-red': student.selectedState === 'FALTA'
+                  'border-red': isRosterStudentInactive(student) || student.selectedState === 'FALTA',
+                  'border-green': !isRosterStudentInactive(student) && student.selectedState === 'PRESENTE',
+                  'border-amber': !isRosterStudentInactive(student) && student.selectedState === 'RETARDO'
                 }"
               >
                 <span class="item-index">{{ idx + 1 }}</span>
@@ -1094,11 +1158,21 @@ onMounted(() => {
                   <div>
                     <strong class="text-slate block">{{ student.nombreCompleto }}</strong>
                     <span class="matricula-chip text-xs">{{ student.matricula }}</span>
+                    <span
+                      v-if="isRosterStudentInactive(student)"
+                      class="badge-status status-absent text-xs"
+                      style="margin-left: 6px;"
+                    >
+                      INACTIVO / BAJA
+                    </span>
                   </div>
                 </div>
 
-                <!-- 3 State Segmented Toggle -->
-                <div class="segmented-state-picker">
+                <!-- 3 State Segmented Toggle (blocked when inactive) -->
+                <div v-if="isRosterStudentInactive(student)" class="badge-status status-absent text-xs">
+                  Asistencia bloqueada (dado de baja)
+                </div>
+                <div v-else class="segmented-state-picker">
                   <button
                     type="button"
                     class="seg-btn seg-present"
@@ -1129,12 +1203,12 @@ onMounted(() => {
 
             <div class="roster-save-bar">
               <p class="text-sub text-sm">
-                Se guardará el pase de lista para los <strong>{{ rosterStats.total }}</strong> alumnos seleccionados.
+                Se guardará el pase de lista para los <strong>{{ rosterStats.total }}</strong> alumno(s) activos seleccionados.
               </p>
               <button
                 type="button"
                 class="btn-action primary"
-                :disabled="isSavingAttendance"
+                :disabled="isSavingAttendance || rosterStats.total === 0"
                 @click="submitBatchAttendance"
               >
                 <span v-if="isSavingAttendance" class="spinner-sm"></span>

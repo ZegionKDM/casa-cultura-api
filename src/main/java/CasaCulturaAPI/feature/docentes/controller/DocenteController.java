@@ -54,7 +54,7 @@ public class DocenteController {
     }
 
     @PostMapping("/{id}/usuario")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<?>> crearUsuario(
             @PathVariable Long id,
             @RequestBody(required = false) CrearUsuarioDirectoRequest request) {

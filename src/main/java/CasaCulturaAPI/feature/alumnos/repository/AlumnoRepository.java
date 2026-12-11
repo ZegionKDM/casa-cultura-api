@@ -12,6 +12,7 @@ import java.util.Optional;
 public interface AlumnoRepository extends JpaRepository<Alumno, Long> {
     Optional<Alumno> findByPersonaId(Long personaId);
     Optional<Alumno> findByQrCredentialHashAndEstado(String hash, EstadoRegistro estado);
+    Optional<Alumno> findByQrCredentialHash(String hash);
     Optional<Alumno> findByMatriculaIgnoreCaseAndEstado(String matricula, EstadoRegistro estado);
     Optional<Alumno> findByMatriculaIgnoreCase(String matricula);
     boolean existsByMatriculaIgnoreCase(String matricula);

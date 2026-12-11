@@ -63,6 +63,18 @@ export function validateTemplateFile(file, tipo = 'credencial') {
   return { valid: true }
 }
 
+export function hasStoredUserSession() {
+  if (typeof window === 'undefined') return false
+  try {
+    const raw =
+      window.localStorage?.getItem?.('casa-cultura-user') ||
+      window.sessionStorage?.getItem?.('casa-cultura-user')
+    return Boolean(raw)
+  } catch {
+    return false
+  }
+}
+
 export function isCurrentUserSuperAdmin() {
   if (typeof window === 'undefined') return false
   try {
@@ -73,7 +85,7 @@ export function isCurrentUserSuperAdmin() {
     const user = JSON.parse(raw)
     const rawRole = user?.rol?.nombre || user?.rol || user?.role || ''
     const normalized = String(rawRole).toUpperCase().replace(/^ROLE_/, '')
-    return normalized === 'SUPER_ADMIN' || normalized === 'ADMIN'
+    return normalized === 'SUPER_ADMIN'
   } catch {
     return false
   }
@@ -111,6 +123,9 @@ export function useDocumentTemplates() {
   }
 
   async function uploadTemplate(tipo, file) {
+    if (hasStoredUserSession() && !isCurrentUserSuperAdmin()) {
+      throw new Error('Acceso denegado: solo el rol Super Admin puede modificar plantillas.')
+    }
     const validation = validateTemplateFile(file, tipo)
     if (!validation.valid) {
       throw new Error(validation.error)
@@ -128,6 +143,9 @@ export function useDocumentTemplates() {
   }
 
   async function resetTemplate(tipo) {
+    if (hasStoredUserSession() && !isCurrentUserSuperAdmin()) {
+      throw new Error('Acceso denegado: solo el rol Super Admin puede restablecer plantillas.')
+    }
     isSavingTemplate.value = true
     try {
       const updated = await resetDocumentTemplate(tipo)

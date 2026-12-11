@@ -5,13 +5,16 @@ import {
   Plus,
   Search,
   Download,
-  ArrowUpDown
+  ArrowUpDown,
+  FileSpreadsheet
 } from 'lucide-vue-next'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
 import { confirmAction } from '../../../composables/useConfirmDialog.js'
 import { formatStudentUsername } from '../../../utils/matriculaGenerator.js'
+import { extractMediaUrl } from '../../../utils/mediaUrl.js'
 import AlumnoTable from '../components/AlumnoTable.vue'
 import AlumnoFormModal from '../components/AlumnoFormModal.vue'
+import AlumnoImportModal from '../components/AlumnoImportModal.vue'
 import StudentCredentialModal from '../components/StudentCredentialModal.vue'
 import StudentUserModal from '../components/StudentUserModal.vue'
 import CameraCaptureModal from '../../../components/common/CameraCaptureModal.vue'
@@ -19,6 +22,8 @@ import {
   createStudent,
   updateStudent,
   deactivateStudent,
+  activateStudent,
+  deleteStudent,
   generateStudentCredential,
   generateStudentUser
 } from '../../../services/superAdminService.js'
@@ -29,6 +34,7 @@ const search = ref('')
 const sortBy = ref('RECIENTES') // 'RECIENTES' | 'ANTIGUOS' | 'NOMBRE_ASC' | 'NOMBRE_DESC'
 const isSaving = ref(false)
 const showModal = ref(false)
+const showImportModal = ref(false)
 const modalMode = ref('create') // 'create' | 'edit'
 const editingId = ref(null)
 const editingData = ref({})
@@ -96,6 +102,7 @@ function openCreateModal() {
     apellidoPaterno: '',
     apellidoMaterno: '',
     fechaNacimiento: '',
+    curp: '',
     telefono: '',
     direccion: '',
     correo: '',
@@ -115,6 +122,7 @@ function handleEdit(alumno) {
     apellidoPaterno: alumno.apellidoPaterno || '',
     apellidoMaterno: alumno.apellidoMaterno || '',
     fechaNacimiento: alumno.fechaNacimiento ? alumno.fechaNacimiento.substring(0, 10) : '',
+    curp: alumno.curp || '',
     telefono: alumno.telefono || '',
     direccion: alumno.direccion || '',
     correo: alumno.correo || '',
@@ -151,32 +159,64 @@ async function handleSave(payload) {
 
 async function handleDeactivate(id) {
   const confirmed = await confirmAction({
-    title: 'Baja de Alumno',
-    message: '¿Estás seguro de dar de baja este alumno?',
+    title: 'Dar de Baja a Alumno',
+    message: 'El alumno pasará a estado INACTIVO y seguirá visible en el listado para poder reactivarlo después. ¿Deseas continuar?',
     confirmText: 'Dar de baja',
+    cancelText: 'Cancelar',
+    variant: 'warning'
+  })
+  if (!confirmed) return
+  try {
+    await deactivateStudent(id)
+    showToast('Alumno dado de baja (INACTIVO). Puedes activarlo nuevamente en cualquier momento.')
+    await loadAllData(true)
+  } catch (err) {
+    showToast(err.message || 'Error al dar de baja al alumno', 'error')
+  }
+}
+
+async function handleActivate(id) {
+  try {
+    await activateStudent(id)
+    showToast('Alumno activado exitosamente.')
+    await loadAllData(true)
+  } catch (err) {
+    showToast(err.message || 'Error al activar al alumno', 'error')
+  }
+}
+
+async function handleDelete(alumno) {
+  const fullName = `${alumno.nombre || ''} ${alumno.apellidoPaterno || ''} ${alumno.apellidoMaterno || ''}`.trim()
+  const mat = alumno.matricula || `ID #${alumno.id}`
+  const confirmed = await confirmAction({
+    title: 'Eliminación Permanente de Alumno',
+    message: `¿Estás seguro de eliminar definitivamente al alumno "${fullName}" (${mat})?\n\nEsta acción es irreversible y borrará el expediente y su cuenta de usuario vinculada (si existe). Si el alumno tiene inscripciones activas o pagos registrados, no podrá eliminarse.`,
+    confirmText: 'Eliminar permanentemente',
     cancelText: 'Cancelar',
     variant: 'danger'
   })
   if (!confirmed) return
   try {
-    await deactivateStudent(id)
-    showToast('Alumno dado de baja exitosamente.')
+    await deleteStudent(alumno.id)
+    showToast(`Alumno "${fullName}" eliminado permanentemente.`)
     await loadAllData(true)
   } catch (err) {
-    showToast(err.message || 'Error al dar de baja alumno', 'error')
+    showToast(err.message || 'No se pudo eliminar al alumno', 'error')
   }
 }
 
 async function handleViewCredential(alumno) {
   try {
     const res = await generateStudentCredential(alumno.id)
+    const freshAlumno = res?.alumno || res?.data?.alumno || null
     const qrCode = res?.data?.qrCredential || res?.qrCredential || alumno.qrCredential || alumno.matricula
     credentialInfo.value = {
       nombre: `${alumno.nombre} ${alumno.apellidoPaterno} ${alumno.apellidoMaterno || ''}`.trim(),
-      matricula: alumno.matricula || 'SIN-MATRICULA',
-      correo: alumno.correo || 'N/A',
+      matricula: freshAlumno?.matricula || alumno.matricula || 'SIN-MATRICULA',
+      correo: freshAlumno?.correo || alumno.correo || 'N/A',
       qrCredential: qrCode,
-      fotoUrl: alumno.fotoUrl || ''
+      fotoUrl: freshAlumno?.fotoUrl || alumno.fotoUrl || '',
+      estado: freshAlumno?.estado || alumno.estado || 'ACTIVO'
     }
     showCredentialModal.value = true
   } catch (err) {
@@ -205,11 +245,13 @@ async function handleConfirmStudentUser(payload) {
         fotoUrl: payload.fotoUrl
       })
     }
-    showToast(res.message || 'Cuenta de usuario creada exitosamente para el alumno.')
+    showToast(res?.message || 'Cuenta de usuario creada exitosamente para el alumno.')
     showUserModal.value = false
     await loadAllData(true)
   } catch (err) {
-    userErrorMessage.value = err.message || 'Error al crear la cuenta de usuario.'
+    const msg = err.message || 'Error al crear la cuenta de usuario.'
+    userErrorMessage.value = msg
+    showToast(msg, 'error')
   } finally {
     isSaving.value = false
   }
@@ -222,6 +264,7 @@ function handleExport() {
     Nombre: a.nombre,
     'Apellido Paterno': a.apellidoPaterno,
     'Apellido Materno': a.apellidoMaterno,
+    CURP: a.curp || '',
     Teléfono: a.telefono,
     Correo: a.correo,
     Estado: a.estado,
@@ -230,16 +273,40 @@ function handleExport() {
   exportToCsv(rows, 'alumnos')
 }
 
-function onPhotoSaved(savedUrl) {
-  capturedPhotoUrl.value = savedUrl
+async function handleStudentsImported(summary) {
+  await loadAllData(true)
+  const imported = summary?.importados || 0
+  const failed = summary?.erroresCount || 0
+  if (imported > 0) {
+    showToast(`Se importaron ${imported} alumno(s) correctamente${failed > 0 ? ` (${failed} fila(s) con observaciones)` : ''}.`)
+  }
+}
+
+function onPhotoSaved(savedPayload) {
+  const normalizedUrl = extractMediaUrl(savedPayload)
+  if (!normalizedUrl) return
+  capturedPhotoUrl.value = normalizedUrl
   if (showModal.value) {
-    editingData.value.fotoUrl = savedUrl
+    editingData.value = { ...(editingData.value || {}), fotoUrl: normalizedUrl }
   }
   if (showUserModal.value) {
-    userStudentPhoto.value = savedUrl
+    userStudentPhoto.value = normalizedUrl
   }
   showCameraModal.value = false
   showToast('Fotografía capturada y asignada con éxito.')
+}
+
+function onPhotoUploaded(uploadedUrl) {
+  const normalizedUrl = extractMediaUrl(uploadedUrl)
+  if (!normalizedUrl) return
+  capturedPhotoUrl.value = normalizedUrl
+  if (showModal.value) {
+    editingData.value = { ...(editingData.value || {}), fotoUrl: normalizedUrl }
+  }
+  if (showUserModal.value) {
+    userStudentPhoto.value = normalizedUrl
+  }
+  showToast('Fotografía subida y asignada con éxito.')
 }
 </script>
 
@@ -264,6 +331,13 @@ function onPhotoSaved(savedUrl) {
         >
           <Download :size="18" />
           Exportar CSV
+        </button>
+        <button
+          class="secondary-button import-excel-btn"
+          @click="showImportModal = true"
+        >
+          <FileSpreadsheet :size="18" />
+          Importar Excel / CSV
         </button>
         <button
           class="primary-button"
@@ -305,10 +379,13 @@ function onPhotoSaved(savedUrl) {
     <!-- Table -->
     <AlumnoTable
       :alumnos="filteredAlumnos"
+      :usuarios="data.usuarios || []"
       @edit="handleEdit"
       @deactivate="handleDeactivate"
+      @activate="handleActivate"
+      @delete="handleDelete"
       @view-credential="handleViewCredential"
-      @open-user-modal="handleOpenUserModal"
+      @create-user="handleOpenUserModal"
     />
 
     <!-- Modal Formulario Alumno (Crear / Editar) -->
@@ -323,6 +400,7 @@ function onPhotoSaved(savedUrl) {
       @close="showModal = false"
       @save="handleSave"
       @open-camera="showCameraModal = true"
+      @photo-uploaded="onPhotoUploaded"
       @clear-photo="capturedPhotoUrl = ''; editingData.fotoUrl = ''"
     />
 
@@ -344,6 +422,7 @@ function onPhotoSaved(savedUrl) {
       @close="showUserModal = false"
       @confirm="handleConfirmStudentUser"
       @open-camera="showCameraModal = true"
+      @photo-uploaded="onPhotoUploaded"
     />
 
     <!-- Modal Captura de Foto con Cámara -->
@@ -354,7 +433,13 @@ function onPhotoSaved(savedUrl) {
       title="Tomar Foto del Alumno"
       @close="showCameraModal = false"
       @photo-saved="onPhotoSaved"
-      @saved="onPhotoSaved"
+    />
+
+    <!-- Modal Importación Masiva Excel / CSV -->
+    <AlumnoImportModal
+      :show="showImportModal"
+      @close="showImportModal = false"
+      @imported="handleStudentsImported"
     />
   </div>
 </template>

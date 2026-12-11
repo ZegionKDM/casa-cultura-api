@@ -28,6 +28,8 @@ public class Persona extends BaseEntity {
     private String direccion;
     @Column(length = 160)
     private String correo;
+    @Column(length = 18)
+    private String curp;
     @Column(length = 500)
     private String fotoUrl;
 }

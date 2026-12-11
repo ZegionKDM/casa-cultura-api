@@ -1,12 +1,16 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   UserCheck,
   X,
   Camera,
+  Upload,
   Trash2,
   User
 } from 'lucide-vue-next'
+import { uploadStudentPhoto } from '../../../services/archivoService.js'
+import { convertToWebP } from '../../../utils/imageCompressor.js'
+import { extractMediaUrl, resolveMediaUrl } from '../../../utils/mediaUrl.js'
 
 const props = defineProps({
   show: {
@@ -30,17 +34,22 @@ const props = defineProps({
     default: ''
   },
   initialPhotoUrl: {
-    type: String,
+    type: [String, Object],
     default: ''
   }
 })
 
-const emit = defineEmits(['close', 'confirm', 'open-camera'])
+const emit = defineEmits(['close', 'confirm', 'open-camera', 'photo-uploaded'])
 
 const password = ref('Alumno123!')
 const localPhotoUrl = ref('')
 const localError = ref('')
+const photoLoadError = ref(false)
+const isUploadingPhoto = ref(false)
+const directFileInputRef = ref(null)
 const backdropPointerDown = ref(false)
+
+const resolvedPhotoSrc = computed(() => resolveMediaUrl(localPhotoUrl.value))
 
 function onBackdropMouseDown(event) {
   backdropPointerDown.value = event.target === event.currentTarget
@@ -56,16 +65,56 @@ function onBackdropMouseUp(event) {
 watch(() => props.show, (newVal) => {
   if (newVal) {
     password.value = 'Alumno123!'
-    localPhotoUrl.value = props.initialPhotoUrl || ''
+    localPhotoUrl.value = extractMediaUrl(props.initialPhotoUrl)
+    photoLoadError.value = false
     localError.value = ''
   }
 })
 
 watch(() => props.initialPhotoUrl, (newVal) => {
-  if (newVal) {
-    localPhotoUrl.value = newVal
+  const normalized = extractMediaUrl(newVal)
+  if (normalized) {
+    localPhotoUrl.value = normalized
+    photoLoadError.value = false
   }
 })
+
+function triggerDirectPhotoUpload() {
+  directFileInputRef.value?.click()
+}
+
+async function onDirectPhotoSelected(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+  if (!file.type.startsWith('image/')) {
+    localError.value = 'Selecciona un archivo de imagen válido (JPG, PNG o WEBP).'
+    event.target.value = ''
+    return
+  }
+
+  isUploadingPhoto.value = true
+  localError.value = ''
+  try {
+    const compressed = await convertToWebP(file, {
+      targetSize: 600,
+      quality: 0.85,
+      fileName: 'foto_alumno'
+    })
+    const result = await uploadStudentPhoto(compressed.file)
+    const uploadedUrl = extractMediaUrl(result)
+    if (!uploadedUrl) {
+      throw new Error('No se recibió una URL válida al subir la fotografía.')
+    }
+    localPhotoUrl.value = uploadedUrl
+    photoLoadError.value = false
+    emit('photo-uploaded', uploadedUrl)
+  } catch (err) {
+    localError.value = err?.message || 'No fue posible subir la fotografía desde el equipo.'
+  } finally {
+    isUploadingPhoto.value = false
+    event.target.value = ''
+  }
+}
 
 function handleSubmit() {
   const val = password.value.trim()
@@ -81,7 +130,7 @@ function handleSubmit() {
   emit('confirm', {
     nombreUsuario: (props.defaultUsername || '').trim(),
     password: val,
-    fotoUrl: localPhotoUrl.value?.trim() || null
+    fotoUrl: extractMediaUrl(localPhotoUrl.value) || null
   })
 }
 </script>
@@ -128,15 +177,49 @@ function handleSubmit() {
             <label>Foto de Perfil del Alumno</label>
             <div class="photo-preview-inline">
               <div class="photo-thumb-sm">
-                <img v-if="localPhotoUrl" :src="localPhotoUrl" alt="Foto perfil" class="thumb-img" />
+                <img
+                  v-if="resolvedPhotoSrc && !photoLoadError"
+                  :src="resolvedPhotoSrc"
+                  alt="Foto perfil"
+                  class="thumb-img"
+                  @load="photoLoadError = false"
+                  @error="photoLoadError = true"
+                />
                 <User v-else :size="20" class="thumb-placeholder" />
               </div>
               <div class="photo-actions-inline">
-                <button type="button" class="btn-change-photo-sm" @click="emit('open-camera')">
+                <input
+                  ref="directFileInputRef"
+                  type="file"
+                  accept="image/*"
+                  style="display: none"
+                  @change="onDirectPhotoSelected"
+                />
+                <button
+                  type="button"
+                  class="btn-change-photo-sm"
+                  :disabled="isUploadingPhoto"
+                  @click="emit('open-camera')"
+                >
                   <Camera :size="13" />
-                  <span>{{ localPhotoUrl ? 'Cambiar Foto' : 'Tomar / Asignar Foto' }}</span>
+                  <span>Usar cámara</span>
                 </button>
-                <button v-if="localPhotoUrl" type="button" class="btn-remove-photo-sm" title="Quitar foto" @click="localPhotoUrl = ''">
+                <button
+                  type="button"
+                  class="btn-change-photo-sm"
+                  :disabled="isUploadingPhoto"
+                  @click="triggerDirectPhotoUpload"
+                >
+                  <Upload :size="13" />
+                  <span>{{ isUploadingPhoto ? 'Subiendo...' : 'Subir imagen' }}</span>
+                </button>
+                <button
+                  v-if="localPhotoUrl"
+                  type="button"
+                  class="btn-remove-photo-sm"
+                  title="Quitar foto"
+                  @click="localPhotoUrl = ''; photoLoadError = false"
+                >
                   <Trash2 :size="13" />
                 </button>
               </div>

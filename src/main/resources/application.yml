@@ -15,7 +15,8 @@ spring:
       ddl-auto: update
     open-in-view: false
   liquibase:
-    enabled: false
+    enabled: ${SPRING_LIQUIBASE_ENABLED:true}
+    change-log: classpath:db/changelog/db.changelog-master.yaml
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/CasaCultura}
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
@@ -61,4 +62,5 @@ ai:
     model: ${AI_LLM_MODEL:gemma4:e2b}
     timeout-seconds: ${AI_LLM_TIMEOUT_SECONDS:60}
     temperature: ${AI_LLM_TEMPERATURE:0.15}
+    num-predict: ${AI_LLM_NUM_PREDICT:420}
     max-history-messages: ${AI_LLM_MAX_HISTORY_MESSAGES:8}

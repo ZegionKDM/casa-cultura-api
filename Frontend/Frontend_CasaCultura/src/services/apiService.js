@@ -41,6 +41,9 @@ export function updateStoredToken(newToken, userPatch = null) {
       }
     }
   }
+  if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('sigec:token-updated'))
+  }
 }
 
 export function clearStoredSession() {
@@ -53,6 +56,9 @@ export function clearStoredSession() {
   window.sessionStorage?.removeItem?.('casa-cultura-user')
   window.sessionStorage?.removeItem?.('casa-cultura-login-reminder-seen')
   window.sessionStorage?.removeItem?.('casa-cultura-login-payment-reminder-seen')
+  if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('sigec:session-cleared'))
+  }
 }
 
 export async function apiRequest(path, options = {}) {
@@ -63,6 +69,7 @@ export async function apiRequest(path, options = {}) {
     throw new Error('Tu sesión ha expirado o no es válida. Por favor, inicia sesión nuevamente.')
   }
   const response = await fetch(`${API_BASE_URL}${path}`, {
+    cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -112,6 +119,41 @@ export async function apiUpload(path, formData, options = {}) {
   }
 
   return payload?.data ?? payload
+}
+
+export async function apiDownload(path, options = {}) {
+  const token = getStoredToken()
+  if (token && !isPublicApiPath(path) && !isTokenValid(token)) {
+    clearStoredSession()
+    redirectToLogin(true)
+    throw new Error('Tu sesión ha expirado o no es válida. Por favor, inicia sesión nuevamente.')
+  }
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'GET',
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
+    },
+    ...options,
+  })
+
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null)
+    if (response.status === 401) {
+      clearStoredSession()
+      redirectToLogin(true)
+      throw new Error('Tu sesión ha expirado o no es válida. Por favor, inicia sesión nuevamente.')
+    }
+    throw new Error(payload?.message || 'No fue posible descargar el archivo.')
+  }
+
+  const blob = await response.blob()
+  const disposition = response.headers.get('content-disposition') || ''
+  const match = disposition.match(/filename="?([^"]+)"?/i)
+  return {
+    blob,
+    filename: match ? match[1] : null
+  }
 }
 
 export function changeUserPassword(passwordActual, passwordNueva) {

@@ -58,7 +58,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         String uri = request.getRequestURI();
-        if (uri == null || !uri.startsWith("/api/")) {
+        if (uri == null || !uri.startsWith("/api/") || "/api/v1/events/stream".equals(uri)) {
             filterChain.doFilter(request, response);
             return;
         }
@@ -75,7 +75,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
             bucketKey = "ai:" + actor;
             limit = aiPerMinute;
         } else {
-            bucketKey = "api:" + clientIp;
+            String actor = resolveAiActor(request, clientIp);
+            bucketKey = "api:" + actor;
             limit = apiPerMinute;
         }
 

@@ -107,7 +107,7 @@ public class AiRagContextService {
         return switch (moduleKey) {
             case "alumnos" -> moduleSummaryCacheService.getAlumnosSnapshot();
             case "usuarios-alumnos" -> moduleSummaryCacheService.getUsuariosAlumnosSnapshot();
-            case "talleres" -> moduleSummaryCacheService.getTalleresSnapshot();
+            case "talleres" -> moduleSummaryCacheService.getTalleresSnapshot(role);
             case "horarios" -> moduleSummaryCacheService.getHorariosSnapshot();
             case "inscripciones" -> moduleSummaryCacheService.getInscripcionesSnapshot();
             case "pagos" -> moduleSummaryCacheService.getPagosSnapshot(role);

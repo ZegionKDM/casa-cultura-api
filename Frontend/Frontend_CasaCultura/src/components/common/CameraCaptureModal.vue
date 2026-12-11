@@ -47,6 +47,26 @@
           </div>
         </div>
 
+        <!-- Camera Selector (when multiple cameras are available) -->
+        <div v-if="!capturedImage && videoDevices.length > 1" class="camera-device-bar">
+          <label for="camera-device-select" class="camera-device-label">Cámara:</label>
+          <select
+            id="camera-device-select"
+            v-model="selectedDeviceId"
+            class="camera-device-select"
+            :disabled="isLoadingCamera"
+            @change="handleDeviceChange"
+          >
+            <option
+              v-for="device in videoDevices"
+              :key="device.deviceId || device.label"
+              :value="device.deviceId"
+            >
+              {{ device.label }}{{ device.isVirtual ? ' (Virtual)' : '' }}
+            </option>
+          </select>
+        </div>
+
         <!-- CAMERA LIVE VIEW -->
         <div v-show="!capturedImage" class="viewport-wrapper">
           <video
@@ -200,6 +220,12 @@ import {
 } from 'lucide-vue-next'
 import { uploadStudentPhoto, uploadTeacherPhoto, uploadUserPhoto } from '@/services/archivoService'
 import { convertToWebP } from '@/utils/imageCompressor.js'
+import {
+  prioritizeVideoDevices,
+  isVirtualCameraLabel,
+  shouldMirrorCamera
+} from '@/utils/cameraSelector.js'
+import { extractMediaUrl } from '@/utils/mediaUrl.js'
 
 const props = defineProps({
   show: {
@@ -244,8 +270,9 @@ const optimizedFileSizeText = computed(() => {
   return `${kb} KB`
 })
 
-// Camera devices & facing mode
+// Camera devices & selection
 const videoDevices = ref([])
+const selectedDeviceId = ref('')
 const currentFacingMode = ref('user') // 'user' (front) or 'environment' (rear)
 const isFrontCamera = ref(true)
 
@@ -286,7 +313,42 @@ function resetState() {
   isUploading.value = false
 }
 
-async function startCamera() {
+async function refreshVideoDevices() {
+  if (!navigator?.mediaDevices?.enumerateDevices) {
+    videoDevices.value = []
+    return []
+  }
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices()
+    const prioritized = prioritizeVideoDevices(devices)
+    videoDevices.value = prioritized
+    return prioritized
+  } catch {
+    videoDevices.value = []
+    return []
+  }
+}
+
+async function openStreamForDevice(deviceId) {
+  const videoConstraints = deviceId
+    ? {
+        deviceId: { exact: deviceId },
+        width: { ideal: 1280, max: 1920 },
+        height: { ideal: 720, max: 1080 }
+      }
+    : {
+        facingMode: { ideal: currentFacingMode.value },
+        width: { ideal: 1280, max: 1920 },
+        height: { ideal: 720, max: 1080 }
+      }
+
+  return navigator.mediaDevices.getUserMedia({
+    video: videoConstraints,
+    audio: false
+  })
+}
+
+async function startCamera(explicitDeviceId = '') {
   isLoadingCamera.value = true
   cameraError.value = ''
 
@@ -299,26 +361,73 @@ async function startCamera() {
       throw new Error('Tu navegador o dispositivo no soporta captura de video en vivo en este contexto. Puedes seleccionar una foto desde tus archivos.')
     }
 
-    // List available video devices
-    try {
-      const devices = await navigator.mediaDevices.enumerateDevices()
-      videoDevices.value = devices.filter((d) => d.kind === 'videoinput')
-    } catch {
-      videoDevices.value = []
+    // 1. Enumerar cámaras disponibles y priorizar cámaras físicas/integradas sobre virtuales (Phone Link)
+    const initialDevices = await refreshVideoDevices()
+    const hasKnownLabels = initialDevices.some((d) => Boolean(d.rawLabel))
+
+    let stream = null
+    let chosenDevice = null
+
+    if (explicitDeviceId) {
+      chosenDevice = initialDevices.find((d) => d.deviceId === explicitDeviceId) || null
+      stream = await openStreamForDevice(explicitDeviceId)
+    } else if (hasKnownLabels && initialDevices.length > 0) {
+      // Intentar en orden de prioridad: físicas/integradas primero, virtuales al final como fallback
+      let lastErr = null
+      for (const candidate of initialDevices) {
+        if (!candidate.deviceId) continue
+        try {
+          stream = await openStreamForDevice(candidate.deviceId)
+          chosenDevice = candidate
+          break
+        } catch (err) {
+          lastErr = err
+          if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+            throw err
+          }
+        }
+      }
+      if (!stream) {
+        if (lastErr) throw lastErr
+        stream = await openStreamForDevice('')
+      }
+    } else {
+      // Sin etiquetas visibles aún (primer permiso): solicitar permiso inicial y re-evaluar dispositivos reales
+      stream = await openStreamForDevice('')
     }
 
-    const constraints = {
-      video: {
-        facingMode: currentFacingMode.value,
-        width: { ideal: 1280, max: 1920 },
-        height: { ideal: 720, max: 1080 }
-      },
-      audio: false
+    // 2. Re-enumerar ahora con etiquetas reales visibles tras conceder permiso
+    const updatedDevices = await refreshVideoDevices()
+    const activeTrack = stream.getVideoTracks?.()[0]
+    const activeSettings = activeTrack?.getSettings?.() || {}
+    const activeDeviceId = activeSettings.deviceId || chosenDevice?.deviceId || ''
+    const activeLabel = activeTrack?.label || chosenDevice?.label || ''
+
+    // 3. Si el navegador abrió por defecto una cámara virtual (p. ej. "Enlace a Windows / Phone Link")
+    //    y existe una cámara física disponible, cambiar automáticamente a la cámara física
+    if (!explicitDeviceId && isVirtualCameraLabel(activeLabel)) {
+      const physicalCandidate = updatedDevices.find(
+        (d) => !d.isVirtual && d.deviceId && d.deviceId !== activeDeviceId
+      )
+      if (physicalCandidate) {
+        stream.getTracks().forEach((track) => track.stop())
+        try {
+          stream = await openStreamForDevice(physicalCandidate.deviceId)
+          chosenDevice = physicalCandidate
+        } catch {
+          // Si la cámara física está ocupada o falla, hacer fallback seguro a la cámara virtual disponible
+          stream = await openStreamForDevice(activeDeviceId || '')
+        }
+      }
     }
 
-    const stream = await navigator.mediaDevices.getUserMedia(constraints)
+    const finalTrack = stream.getVideoTracks?.()[0]
+    const finalDeviceId = finalTrack?.getSettings?.()?.deviceId || chosenDevice?.deviceId || ''
+    const finalLabel = finalTrack?.label || chosenDevice?.label || ''
+
     mediaStream.value = stream
-    isFrontCamera.value = currentFacingMode.value === 'user'
+    selectedDeviceId.value = finalDeviceId || updatedDevices[0]?.deviceId || ''
+    isFrontCamera.value = shouldMirrorCamera(finalLabel, currentFacingMode.value)
 
     if (videoElement.value) {
       videoElement.value.srcObject = stream
@@ -355,7 +464,23 @@ function stopCamera() {
   resetState()
 }
 
+function handleDeviceChange() {
+  if (selectedDeviceId.value) {
+    startCamera(selectedDeviceId.value)
+  }
+}
+
 function toggleCamera() {
+  if (videoDevices.value.length > 1) {
+    const currentIndex = videoDevices.value.findIndex((d) => d.deviceId === selectedDeviceId.value)
+    const nextIndex = (currentIndex + 1) % videoDevices.value.length
+    const nextDevice = videoDevices.value[nextIndex]
+    if (nextDevice?.deviceId) {
+      selectedDeviceId.value = nextDevice.deviceId
+      startCamera(nextDevice.deviceId)
+      return
+    }
+  }
   currentFacingMode.value = currentFacingMode.value === 'user' ? 'environment' : 'user'
   startCamera()
 }
@@ -489,8 +614,12 @@ async function confirmPhoto() {
       uploadFn = uploadUserPhoto
     }
     const result = await uploadFn(capturedBlob.value)
+    const normalizedUrl = extractMediaUrl(result)
+    if (!normalizedUrl) {
+      throw new Error('El servidor no devolvió una URL válida para la fotografía.')
+    }
     const eventPayload = {
-      url: result?.url || result,
+      url: normalizedUrl,
       preview: capturedImage.value
     }
     emit('photo-saved', eventPayload)
@@ -647,6 +776,39 @@ function handleClose() {
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
+}
+
+.camera-device-bar {
+  width: 100%;
+  max-width: 380px;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
+}
+
+.camera-device-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.camera-device-select {
+  flex: 1;
+  min-width: 0;
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-radius: 0.5rem;
+  padding: 0.42rem 0.65rem;
+  font-size: 0.8rem;
+  outline: none;
+  cursor: pointer;
+}
+
+.camera-device-select:focus {
+  border-color: #6366f1;
 }
 
 .viewport-wrapper {

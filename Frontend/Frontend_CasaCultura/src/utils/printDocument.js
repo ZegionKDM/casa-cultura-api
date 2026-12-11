@@ -4,6 +4,8 @@
  * dimensiones exactas sin hojas en blanco al final.
  */
 
+import { resolveMediaUrl } from './mediaUrl.js'
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -14,18 +16,19 @@ function escapeHtml(value) {
 }
 
 export function resolvePrintableImageUrl(url) {
-  if (!url) return ''
-  if (url.startsWith('data:') || url.startsWith('blob:') || /^https?:\/\//i.test(url)) {
-    return url
+  const normalized = resolveMediaUrl(url)
+  if (!normalized) return ''
+  if (normalized.startsWith('data:') || normalized.startsWith('blob:') || /^https?:\/\//i.test(normalized)) {
+    return normalized
   }
   if (typeof window !== 'undefined' && window.location?.href) {
     try {
-      return new URL(url, window.location.href).href
+      return new URL(normalized, window.location.href).href
     } catch {
-      return url
+      return normalized
     }
   }
-  return url
+  return normalized
 }
 
 export function waitForDocumentImages(doc, timeoutMs = 6000) {
@@ -350,6 +353,11 @@ export function buildCredentialsPrintDocument({
       border-radius: 1mm;
       border: 0.25mm solid #86efac;
     }
+    .status-pill-print.inactive {
+      background: #fee2e2;
+      color: #b91c1c;
+      border-color: #fca5a5;
+    }
     .card-footer-strip {
       margin-top: auto;
       border-top: 0.25mm solid #e2e8f0;
@@ -369,6 +377,7 @@ export function buildCredentialsPrintDocument({
           const photoUrl = resolvePrintableImageUrl(alumno.fotoUrl)
           const qrSrc = qrMap[alumno.id] || ''
           const matricula = alumno.matricula || 'ALU-2026'
+          const isInactive = ['INACTIVO', 'BAJA'].includes(alumno.estado)
 
           return `
             <article class="id-card">
@@ -409,7 +418,7 @@ export function buildCredentialsPrintDocument({
                     </div>
                     <div class="detail-row">
                       <span class="detail-label">Estatus:</span>
-                      <span class="status-pill-print">ESTUDIANTE ACTIVO</span>
+                      <span class="status-pill-print${isInactive ? ' inactive' : ''}">${isInactive ? 'INACTIVO / BAJA' : 'ESTUDIANTE ACTIVO'}</span>
                     </div>
                   </div>
                 </div>

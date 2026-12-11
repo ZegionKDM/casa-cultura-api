@@ -13,6 +13,7 @@ import CasaCulturaAPI.notification.template.EmailDetailRow;
 import CasaCulturaAPI.notification.template.EmailTemplateRenderer;
 import CasaCulturaAPI.notification.template.EmailTone;
 import CasaCulturaAPI.shared.entity.*;
+import CasaCulturaAPI.shared.util.WorkshopBillingUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Async;
@@ -64,20 +65,40 @@ public class PagoNotificationServiceImpl implements PagoNotificationService {
         List<Pago> todosLosPagos = pagoRepository.findAll();
 
         for (Inscripcion inscripcion : inscripcionesActivas) {
-            if (inscripcionesNotificadas.contains(inscripcion.getId())) {
+            if (inscripcionesNotificadas.contains(inscripcion.getId()) || esCursoVerano(inscripcion)) {
                 continue;
             }
+            OfertaCurso oferta = WorkshopBillingUtils.extractOferta(inscripcion);
+            boolean cobraInscripcion = WorkshopBillingUtils.cobraInscripcion(oferta);
             boolean tieneInscripcionPagada = todosLosPagos.stream()
                     .anyMatch(p -> p.getInscripcion() != null
                             && p.getInscripcion().getId().equals(inscripcion.getId())
                             && p.getTipoPago() == TipoPago.INSCRIPCION
                             && p.getEstado() == EstadoPago.PAGADO);
 
-            if (!tieneInscripcionPagada) {
+            if (cobraInscripcion && !tieneInscripcionPagada) {
                 LocalDate fechaInsc = inscripcion.getFechaInscripcion() != null ? inscripcion.getFechaInscripcion() : hoy;
                 LocalDate fechaLimite = fechaInsc.plusDays(7);
                 if (!fechaLimite.isBefore(hoy) && !fechaLimite.isAfter(limite)) {
                     if (enviarCorreoInscripcionPorVencer(inscripcion, fechaLimite)) {
+                        enviados++;
+                    }
+                }
+                continue;
+            }
+
+            long paidMensualidades = todosLosPagos.stream()
+                    .filter(p -> p.getInscripcion() != null
+                            && p.getInscripcion().getId().equals(inscripcion.getId())
+                            && p.getTipoPago() == TipoPago.MENSUALIDAD
+                            && p.getEstado() == EstadoPago.PAGADO)
+                    .count();
+            int totalMensualidades = WorkshopBillingUtils.calcularTotalMensualidades(oferta);
+            if (paidMensualidades < totalMensualidades) {
+                LocalDate nextDue = WorkshopBillingUtils.calcularSiguienteVencimientoMensualidad(inscripcion, paidMensualidades);
+                if (!nextDue.isBefore(hoy) && !nextDue.isAfter(limite)) {
+                    double costoMensualidad = WorkshopBillingUtils.costoMensualidad(oferta);
+                    if (enviarCorreoMensualidadPorVencer(inscripcion, nextDue, costoMensualidad)) {
                         enviados++;
                     }
                 }
@@ -125,22 +146,40 @@ public class PagoNotificationServiceImpl implements PagoNotificationService {
         List<Pago> todosLosPagos = pagoRepository.findAll();
 
         for (Inscripcion inscripcion : inscripcionesActivas) {
-            if (inscripcionesConPago.contains(inscripcion.getId())) {
+            if (inscripcionesConPago.contains(inscripcion.getId()) || esCursoVerano(inscripcion)) {
                 continue;
             }
+            OfertaCurso oferta = WorkshopBillingUtils.extractOferta(inscripcion);
+            boolean cobraInscripcion = WorkshopBillingUtils.cobraInscripcion(oferta);
             boolean tieneInscripcionPagada = todosLosPagos.stream()
                     .anyMatch(p -> p.getInscripcion() != null
                             && p.getInscripcion().getId().equals(inscripcion.getId())
                             && p.getTipoPago() == TipoPago.INSCRIPCION
                             && p.getEstado() == EstadoPago.PAGADO);
 
-            if (!tieneInscripcionPagada) {
+            if (cobraInscripcion && !tieneInscripcionPagada) {
                 LocalDate fechaInsc = inscripcion.getFechaInscripcion() != null ? inscripcion.getFechaInscripcion() : hoy;
                 LocalDate fechaLimite = fechaInsc.plusDays(7);
                 if (hoy.isAfter(fechaLimite)) {
                     if (enviarCorreoInscripcionRetrasada(inscripcion, fechaLimite)) {
                         enviados++;
                     }
+                }
+                continue;
+            }
+
+            long paidMensualidades = todosLosPagos.stream()
+                    .filter(p -> p.getInscripcion() != null
+                            && p.getInscripcion().getId().equals(inscripcion.getId())
+                            && p.getTipoPago() == TipoPago.MENSUALIDAD
+                            && p.getEstado() == EstadoPago.PAGADO)
+                    .count();
+            int elapsedMensualidades = WorkshopBillingUtils.calcularMensualidadesTranscurridas(inscripcion, hoy);
+            if (paidMensualidades < elapsedMensualidades) {
+                int mesesAtrasados = (int) (elapsedMensualidades - paidMensualidades);
+                double monto = mesesAtrasados * WorkshopBillingUtils.costoMensualidad(oferta);
+                if (enviarCorreoMensualidadRetrasada(inscripcion, mesesAtrasados, monto)) {
+                    enviados++;
                 }
             }
         }
@@ -216,10 +255,14 @@ public class PagoNotificationServiceImpl implements PagoNotificationService {
             return enviarCorreoVeranoPendiente(inscripcion);
         }
 
+        OfertaCurso oferta = WorkshopBillingUtils.extractOferta(inscripcion);
+        boolean cobraInscripcion = WorkshopBillingUtils.cobraInscripcion(oferta);
+        double costoMensualidad = WorkshopBillingUtils.costoMensualidad(oferta);
+
         boolean tieneInscripcionPagada = pagos.stream()
                 .anyMatch(p -> p.getTipoPago() == TipoPago.INSCRIPCION && p.getEstado() == EstadoPago.PAGADO);
 
-        if (!tieneInscripcionPagada) {
+        if (cobraInscripcion && !tieneInscripcionPagada) {
             LocalDate fechaInsc = inscripcion.getFechaInscripcion() != null ? inscripcion.getFechaInscripcion() : hoy;
             LocalDate fechaLimite = fechaInsc.plusDays(7);
             if (hoy.isAfter(fechaLimite)) {
@@ -248,20 +291,20 @@ public class PagoNotificationServiceImpl implements PagoNotificationService {
                 .filter(p -> p.getTipoPago() == TipoPago.MENSUALIDAD && p.getEstado() == EstadoPago.PAGADO)
                 .count();
 
-        LocalDate startDate = obtenerFechaInicio(inscripcion);
-        int elapsedMonths = 0;
-        if (!hoy.isBefore(startDate)) {
-            elapsedMonths = (hoy.getYear() - startDate.getYear()) * 12 + (hoy.getMonthValue() - startDate.getMonthValue()) + 1;
+        int totalMensualidades = WorkshopBillingUtils.calcularTotalMensualidades(oferta);
+        if (paidMensualidades >= totalMensualidades) {
+            throw new IllegalArgumentException("Todas las mensualidades de este taller ya se encuentran cubiertas.");
         }
-        int elapsedMensualidades = Math.max(0, elapsedMonths - 1);
+
+        int elapsedMensualidades = WorkshopBillingUtils.calcularMensualidadesTranscurridas(inscripcion, hoy);
 
         if (paidMensualidades < elapsedMensualidades) {
             int mesesAtrasados = (int) (elapsedMensualidades - paidMensualidades);
-            double monto = mesesAtrasados * 400.0;
+            double monto = mesesAtrasados * costoMensualidad;
             return enviarCorreoMensualidadRetrasada(inscripcion, mesesAtrasados, monto);
         } else {
-            LocalDate nextDueDate = startDate.plusMonths(1 + paidMensualidades);
-            return enviarCorreoMensualidadPorVencer(inscripcion, nextDueDate, 400.0);
+            LocalDate nextDueDate = WorkshopBillingUtils.calcularSiguienteVencimientoMensualidad(inscripcion, paidMensualidades);
+            return enviarCorreoMensualidadPorVencer(inscripcion, nextDueDate, costoMensualidad);
         }
     }
 
@@ -440,6 +483,7 @@ public class PagoNotificationServiceImpl implements PagoNotificationService {
         String nombreCompleto = obtenerNombreCompleto(persona);
         String taller = obtenerNombreTaller(inscripcion);
 
+        double costoInscripcion = WorkshopBillingUtils.costoInscripcion(WorkshopBillingUtils.extractOferta(inscripcion));
         String asunto = "Aviso Urgente: Pago de inscripción pendiente y retrasado - " + config.getInstitutionName();
         EmailContentModel model = EmailContentModel.builder()
                 .bannerTitle("Aviso de Inscripción con Pago Retrasado")
@@ -448,7 +492,7 @@ public class PagoNotificationServiceImpl implements PagoNotificationService {
                 .recipientName(nombreCompleto)
                 .introMessage("Te notificamos que el pago de la cuota de inscripción correspondiente a tu ingreso al taller cultural excedió el plazo reglamentario.")
                 .highlightLabel("Monto Pendiente")
-                .highlightValue(formatMxn(500.0))
+                .highlightValue(formatMxn(costoInscripcion))
                 .detailRow(new EmailDetailRow("Taller / Grupo", taller))
                 .detailRow(new EmailDetailRow("Concepto", "Cuota de Inscripción Oficial"))
                 .detailRow(new EmailDetailRow("Plazo límite reglamentario", formatDate(fechaLimite, "Vencido") + " (Vencido)"))
@@ -471,6 +515,7 @@ public class PagoNotificationServiceImpl implements PagoNotificationService {
         String nombreCompleto = obtenerNombreCompleto(persona);
         String taller = obtenerNombreTaller(inscripcion);
 
+        double costoInscripcion = WorkshopBillingUtils.costoInscripcion(WorkshopBillingUtils.extractOferta(inscripcion));
         String asunto = "Recordatorio: Cuota de inscripción próxima a vencer - " + config.getInstitutionName();
         EmailContentModel model = EmailContentModel.builder()
                 .bannerTitle("Recordatorio de Cuota de Inscripción")
@@ -479,7 +524,7 @@ public class PagoNotificationServiceImpl implements PagoNotificationService {
                 .recipientName(nombreCompleto)
                 .introMessage("Te recordamos que se encuentra pendiente el pago de la cuota de inscripción correspondiente a tu taller cultural.")
                 .highlightLabel("Monto a Pagar")
-                .highlightValue(formatMxn(500.0))
+                .highlightValue(formatMxn(costoInscripcion))
                 .detailRow(new EmailDetailRow("Taller / Grupo", taller))
                 .detailRow(new EmailDetailRow("Concepto", "Cuota de Inscripción Oficial"))
                 .detailRow(new EmailDetailRow("Fecha límite de pago", formatDate(fechaLimite, "Próximo") + " (Plazo de 1 semana)"))

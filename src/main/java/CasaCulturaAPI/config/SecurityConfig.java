@@ -4,6 +4,7 @@ import CasaCulturaAPI.shared.entity.EstadoRegistro;
 import CasaCulturaAPI.feature.auth.repository.UsuarioRepository;
 import CasaCulturaAPI.security.JwtAuthenticationFilter;
 import CasaCulturaAPI.security.RateLimitFilter;
+import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,11 +34,16 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http.csrf(csrf -> csrf.disable())
+                .cors(cors -> {})
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         .requestMatchers(HttpMethod.GET, "/", "/health", "/actuator/health", "/uploads/**").permitAll()
+                        .requestMatchers(HttpMethod.HEAD, "/uploads/**").permitAll()
+                        .requestMatchers(HttpMethod.OPTIONS, "/uploads/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/auth/login", "/api/v1/asistencias/qr").permitAll()
                         .requestMatchers("/error").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/events/stream").hasAnyRole("SUPER_ADMIN", "ADMIN", "SUPERVISOR", "DOCENTE")
                         .requestMatchers("/api/ai/**").hasAnyRole("SUPER_ADMIN", "SUPERVISOR")
                         .requestMatchers("/api/admin/**", "/api/v1/admin/**").hasRole("SUPER_ADMIN")
                         .requestMatchers("/api/v1/portal/alumno/**").hasRole("ALUMNO")

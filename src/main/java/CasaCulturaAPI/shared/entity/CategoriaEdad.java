@@ -9,6 +9,10 @@ import lombok.*;
 public class CategoriaEdad extends BaseEntity {
     @Column(nullable = false, unique = true, length = 80)
     private String nombre;
+    @Column(name = "edad_minima")
+    private Integer edadMinima;
+    @Column(name = "edad_maxima")
+    private Integer edadMaxima;
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     @Builder.Default

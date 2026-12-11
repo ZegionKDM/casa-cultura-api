@@ -1,5 +1,6 @@
 package CasaCulturaAPI.feature.auth.repository;
 
+import CasaCulturaAPI.shared.entity.EstadoRegistro;
 import CasaCulturaAPI.shared.entity.Usuario;
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -12,4 +13,5 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
     Optional<Usuario> findByPersonaId(Long personaId);
     boolean existsByPersonaId(Long personaId);
     boolean existsByRolNombreIgnoreCase(String rolNombre);
+    long countByRolNombreIgnoreCaseAndEstado(String rolNombre, EstadoRegistro estado);
 }

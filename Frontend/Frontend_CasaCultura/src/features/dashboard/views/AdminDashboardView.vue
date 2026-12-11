@@ -25,6 +25,7 @@ import StatCard from '../components/StatCard.vue'
 import DashboardModuleTabs from '../../../components/common/DashboardModuleTabs.vue'
 import DashboardPreviewPanel from '../../../components/common/DashboardPreviewPanel.vue'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
+import { resolvePaymentAmount } from '../../../utils/workshopBilling.js'
 
 const router = useRouter()
 const { data, loadAllData } = useAdminData()
@@ -51,11 +52,7 @@ onMounted(async () => {
 const currentYear = new Date().getFullYear()
 
 function getPaymentAmount(p) {
-  if (p.monto && Number(p.monto) > 0) return Number(p.monto)
-  if (p.tipoPago === 'INSCRIPCION') return 500
-  if (p.tipoPago === 'MENSUALIDAD') return 400
-  if (p.tipoPago === 'RECARGO') return 150
-  return 400
+  return resolvePaymentAmount(p, data.ofertas, data.grupos, data.inscripciones)
 }
 
 function formatCurrency(val) {

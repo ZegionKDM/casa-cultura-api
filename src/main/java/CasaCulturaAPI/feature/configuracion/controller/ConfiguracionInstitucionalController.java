@@ -41,7 +41,7 @@ public class ConfiguracionInstitucionalController {
     }
 
     @PostMapping(value = "/plantillas/{tipo}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<ConfiguracionInstitucionalDto>> subirPlantilla(
             @PathVariable String tipo,
             @RequestParam("archivo") MultipartFile archivo) {
@@ -53,12 +53,23 @@ public class ConfiguracionInstitucionalController {
     }
 
     @DeleteMapping("/plantillas/{tipo}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<ConfiguracionInstitucionalDto>> restablecerPlantilla(
             @PathVariable String tipo) {
         return ResponseEntity.ok(new ApiResponse<>(
                 true,
-                "Diseño oficial restablecido correctamente.",
+                "Diseño original de fábrica restaurado correctamente.",
+                service.restablecerPlantilla(tipo)
+        ));
+    }
+
+    @PostMapping("/plantillas/{tipo}/reset")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public ResponseEntity<ApiResponse<ConfiguracionInstitucionalDto>> restablecerPlantillaPorAccion(
+            @PathVariable String tipo) {
+        return ResponseEntity.ok(new ApiResponse<>(
+                true,
+                "Diseño original de fábrica restaurado correctamente.",
                 service.restablecerPlantilla(tipo)
         ));
     }

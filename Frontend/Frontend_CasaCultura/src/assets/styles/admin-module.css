@@ -536,8 +536,37 @@ td,
   background: #f3f4f6;
 }
 
+.row-menu button.activate-opt {
+  color: #15803d;
+  font-weight: 600;
+}
+
+.row-menu button.activate-opt:hover {
+  background: #dcfce7;
+}
+
+.row-menu button.deactivate-opt {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.row-menu button.deactivate-opt:hover {
+  background: #fef3c7;
+}
+
+.row-menu .menu-divider {
+  height: 1px;
+  background: #e5e7eb;
+  margin: 4px 0;
+}
+
 .row-menu button.delete-opt {
   color: #dc2626;
+  font-weight: 600;
+}
+
+.row-menu button.delete-opt:hover {
+  background: #fee2e2;
 }
 
 .empty-row {
@@ -3576,6 +3605,34 @@ td,
 
 .btn-photo-capture:hover {
   background: #4338ca;
+}
+
+.btn-photo-upload {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.85rem;
+  background: #ffffff;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-photo-upload:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.btn-photo-capture:disabled,
+.btn-photo-upload:disabled,
+.btn-photo-remove:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .btn-photo-remove {

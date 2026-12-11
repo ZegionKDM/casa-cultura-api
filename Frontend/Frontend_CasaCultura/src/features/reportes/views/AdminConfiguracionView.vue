@@ -23,6 +23,7 @@ import {
   Check
 } from 'lucide-vue-next'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
+import { useRealtimeSync } from '../../../composables/useRealtimeSync.js'
 import { useTheme } from '../../../composables/useTheme.js'
 import { getAutoCicloActivo } from '../../../utils/academicCycle.js'
 import {
@@ -34,6 +35,7 @@ import EmailTemplateConfigSection from '../../configuracion/components/EmailTemp
 import PwaInstallButton from '../../../components/common/PwaInstallButton.vue'
 
 const { showToast } = useAdminData()
+const { subscribe: subscribeRealtime } = useRealtimeSync()
 const { themes, currentTheme, applyTheme } = useTheme()
 
 const isSuperAdmin = computed(() => {
@@ -209,6 +211,14 @@ async function handleChangePassword() {
 
 onMounted(() => {
   loadInstitutionData()
+  subscribeRealtime(
+    () => {
+      if (!showInstitutionModal.value) {
+        loadInstitutionData()
+      }
+    },
+    { modules: ['PLANTILLAS'], debounceMs: 300, deferWhenModalOpen: true }
+  )
 })
 </script>
 

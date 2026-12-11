@@ -8,8 +8,10 @@ import CasaCulturaAPI.feature.notificaciones.entity.NotificacionLiberada;
 import CasaCulturaAPI.feature.notificaciones.repository.NotificacionLiberadaRepository;
 import CasaCulturaAPI.feature.pagos.repository.PagoRepository;
 import CasaCulturaAPI.shared.entity.*;
+import CasaCulturaAPI.shared.util.WorkshopBillingUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +36,12 @@ public class NotificacionServiceImpl implements NotificacionService {
     @Override
     @Transactional(readOnly = true)
     public List<NotificacionDto> obtenerNotificacionesActivas() {
+        return obtenerNotificacionesActivas(false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<NotificacionDto> obtenerNotificacionesActivas(boolean soloSupervisor) {
         List<NotificacionLiberada> todasLiberadas = notificacionLiberadaRepository.findAll();
         Set<String> clavesLiberadas = todasLiberadas.stream()
                 .map(NotificacionLiberada::getClave)
@@ -47,6 +55,8 @@ public class NotificacionServiceImpl implements NotificacionService {
 
         List<NotificacionDto> resultado = new ArrayList<>();
         LocalDate hoy = LocalDate.now();
+        String rutaPagos = soloSupervisor ? "/supervisor?tab=pagos" : "/admin/pagos";
+        String rutaAlumnosSinUsuario = soloSupervisor ? "/supervisor?tab=alumnos" : "/admin/usuarios";
 
         // 1. Pagos en base de datos (PENDIENTE o VENCIDO)
         List<Pago> pagosFaltantes = pagoRepository.findPagosConDetallePorEstados(
@@ -105,18 +115,18 @@ public class NotificacionServiceImpl implements NotificacionService {
                     ? pago.getInscripcion().getGrupo().getNombreGrupo()
                     : (pago.getPeriodo() != null ? pago.getPeriodo() : "Taller");
 
-            double monto = pago.getMonto() != null ? pago.getMonto() : 0.0;
+            double monto = WorkshopBillingUtils.resolveMonto(pago);
             String fechaVenc = pago.getFechaVencimiento() != null ? pago.getFechaVencimiento().toString() : "Sin fecha";
 
             String detalle;
             if (isVencido) {
-                detalle = String.format("El alumno %s (%s) adeuda un pago retrasado de $%.2f en %s. Venció el %s.",
+                detalle = String.format(Locale.US, "El alumno %s (%s) adeuda un pago retrasado de $%.2f en %s. Venció el %s.",
                         alumnoNombre, matricula, monto, taller, fechaVenc);
             } else if (isProximoVencer) {
-                detalle = String.format("El alumno %s (%s) tiene un pago de $%.2f en %s próximo a vencer el %s (plazo de 1 semana).",
+                detalle = String.format(Locale.US, "El alumno %s (%s) tiene un pago de $%.2f en %s próximo a vencer el %s (plazo de 1 semana).",
                         alumnoNombre, matricula, monto, taller, fechaVenc);
             } else {
-                detalle = String.format("%s (%s) adeuda $%.2f en %s. Vencimiento: %s.",
+                detalle = String.format(Locale.US, "%s (%s) adeuda $%.2f en %s. Vencimiento: %s.",
                         alumnoNombre, matricula, monto, taller, fechaVenc);
             }
 
@@ -127,37 +137,57 @@ public class NotificacionServiceImpl implements NotificacionService {
                     .detalle(detalle)
                     .fecha(pago.getFechaVencimiento() != null ? pago.getFechaVencimiento().toString() : hoy.toString())
                     .severidad(severidad)
-                    .ruta("/admin/pagos")
+                    .ruta(rutaPagos)
                     .liberable(true)
                     .metadata(Map.of(
                             "pagoId", pago.getId(),
                             "alumno", alumnoNombre,
                             "matricula", matricula,
                             "monto", monto,
-                            "estado", pago.getEstado().name()
+                            "estado", pago.getEstado().name(),
+                            "modulo", "pagos"
                     ))
                     .build());
         }
 
-        // 2. Inscripciones activas que aún no cuentan con pago de inscripción registrado
+        // 2. Inscripciones activas con inscripción o mensualidades pendientes/próximas según la configuración del taller
         List<Inscripcion> inscripcionesActivas = inscripcionRepository.findInscripcionesActivasConDetalle(EstadoInscripcion.ACTIVA);
         List<Pago> todosLosPagos = pagoRepository.findAll();
 
         for (Inscripcion inscripcion : inscripcionesActivas) {
-            // Verificar si ya tiene pago de inscripción cubierto
+            if (WorkshopBillingUtils.esCursoVerano(inscripcion)) {
+                continue;
+            }
+            if (inscripcionesConPagoIdentificado.contains(inscripcion.getId())) {
+                continue;
+            }
+
+            OfertaCurso oferta = WorkshopBillingUtils.extractOferta(inscripcion);
+            boolean cobraInscripcion = WorkshopBillingUtils.cobraInscripcion(oferta);
+            double costoInscripcion = WorkshopBillingUtils.costoInscripcion(oferta);
+            double costoMensualidad = WorkshopBillingUtils.costoMensualidad(oferta);
+
+            String alumnoNombre = "Alumno";
+            String matricula = "S/M";
+            if (inscripcion.getAlumno() != null) {
+                matricula = inscripcion.getAlumno().getMatricula() != null ? inscripcion.getAlumno().getMatricula() : "S/M";
+                if (inscripcion.getAlumno().getPersona() != null) {
+                    Persona per = inscripcion.getAlumno().getPersona();
+                    alumnoNombre = (per.getNombre() + " " + per.getApellidoPaterno()).trim();
+                }
+            }
+
+            String taller = (inscripcion.getGrupo() != null)
+                    ? inscripcion.getGrupo().getNombreGrupo()
+                    : "Taller Cultural";
+
             boolean tieneInscripcionPagada = todosLosPagos.stream()
                     .anyMatch(p -> p.getInscripcion() != null
                             && p.getInscripcion().getId().equals(inscripcion.getId())
                             && p.getTipoPago() == TipoPago.INSCRIPCION
                             && p.getEstado() == EstadoPago.PAGADO);
 
-            if (!tieneInscripcionPagada) {
-                // Verificar si ya se procesó en el bloque 1 como pago pendiente
-                boolean yaProcesadaEnPagos = inscripcionesConPagoIdentificado.contains(inscripcion.getId());
-                if (yaProcesadaEnPagos) {
-                    continue;
-                }
-
+            if (cobraInscripcion && !tieneInscripcionPagada) {
                 LocalDate fechaInsc = inscripcion.getFechaInscripcion() != null ? inscripcion.getFechaInscripcion() : hoy;
                 LocalDate fechaLimite = fechaInsc.plusDays(7);
                 boolean isVencida = hoy.isAfter(fechaLimite);
@@ -167,27 +197,15 @@ public class NotificacionServiceImpl implements NotificacionService {
                     continue;
                 }
 
-                String alumnoNombre = "Alumno";
-                String matricula = "S/M";
-                if (inscripcion.getAlumno() != null) {
-                    matricula = inscripcion.getAlumno().getMatricula() != null ? inscripcion.getAlumno().getMatricula() : "S/M";
-                    if (inscripcion.getAlumno().getPersona() != null) {
-                        Persona per = inscripcion.getAlumno().getPersona();
-                        alumnoNombre = (per.getNombre() + " " + per.getApellidoPaterno()).trim();
-                    }
-                }
-
-                String taller = (inscripcion.getGrupo() != null)
-                        ? inscripcion.getGrupo().getNombreGrupo()
-                        : "Taller Cultural";
-
                 String severidad = isVencida ? "danger" : "warning";
                 String tipo = isVencida ? "PAGO_RETRASADO" : "PAGO_INSCRIPCION_PENDIENTE";
                 String titulo = isVencida ? "Inscripción vencida / pago retrasado" : "Pago pendiente de inscripción";
 
-                String detalle = String.format("El alumno %s (%s) tiene pendiente la cuota de inscripción ($500.00) en el taller %s.%s",
+                String detalle = String.format(Locale.US,
+                        "El alumno %s (%s) tiene pendiente la cuota de inscripción ($%,.2f) en el taller %s.%s",
                         alumnoNombre,
                         matricula,
+                        costoInscripcion,
                         taller,
                         isVencida ? " (Plazo de 1 semana vencido el " + fechaLimite + ")" : " (Límite: " + fechaLimite + ")");
 
@@ -198,20 +216,93 @@ public class NotificacionServiceImpl implements NotificacionService {
                         .detalle(detalle)
                         .fecha(fechaLimite.toString())
                         .severidad(severidad)
-                        .ruta("/admin/pagos")
+                        .ruta(rutaPagos)
                         .liberable(true)
                         .metadata(Map.of(
                                 "inscripcionId", inscripcion.getId(),
                                 "alumno", alumnoNombre,
                                 "matricula", matricula,
-                                "monto", 500.0,
-                                "estado", isVencida ? "VENCIDO" : "PENDIENTE"
+                                "monto", costoInscripcion,
+                                "estado", isVencida ? "VENCIDO" : "PENDIENTE",
+                                "modulo", "pagos"
                         ))
                         .build());
+                continue;
+            }
+
+            long paidMensualidades = todosLosPagos.stream()
+                    .filter(p -> p.getInscripcion() != null
+                            && p.getInscripcion().getId().equals(inscripcion.getId())
+                            && p.getTipoPago() == TipoPago.MENSUALIDAD
+                            && p.getEstado() == EstadoPago.PAGADO)
+                    .count();
+            int totalMensualidades = WorkshopBillingUtils.calcularTotalMensualidades(oferta);
+            int elapsedMensualidades = WorkshopBillingUtils.calcularMensualidadesTranscurridas(inscripcion, hoy);
+
+            if (paidMensualidades < elapsedMensualidades) {
+                int mesesAtrasados = (int) (elapsedMensualidades - paidMensualidades);
+                double montoAdeudo = mesesAtrasados * costoMensualidad;
+                String clave = "mensualidad-retrasada-" + inscripcion.getId() + "-" + paidMensualidades;
+                if (clavesLiberadas.contains(clave)) {
+                    continue;
+                }
+                LocalDate fechaCorte = WorkshopBillingUtils.calcularSiguienteVencimientoMensualidad(inscripcion, paidMensualidades);
+                String unidad = mesesAtrasados == 1 ? "mensualidad" : "mensualidades";
+                String detalle = String.format(Locale.US,
+                        "El alumno %s (%s) adeuda %d %s ($%,.2f) en %s (%d/%d cubiertas).",
+                        alumnoNombre, matricula, mesesAtrasados, unidad, montoAdeudo, taller, paidMensualidades, totalMensualidades);
+
+                resultado.add(NotificacionDto.builder()
+                        .id(clave)
+                        .tipo("PAGO_RETRASADO")
+                        .titulo("Mensualidad retrasada")
+                        .detalle(detalle)
+                        .fecha(fechaCorte.toString())
+                        .severidad("danger")
+                        .ruta(rutaPagos)
+                        .liberable(true)
+                        .metadata(Map.of(
+                                "inscripcionId", inscripcion.getId(),
+                                "alumno", alumnoNombre,
+                                "matricula", matricula,
+                                "monto", montoAdeudo,
+                                "estado", "VENCIDO",
+                                "modulo", "pagos"
+                        ))
+                        .build());
+            } else if (paidMensualidades < totalMensualidades) {
+                LocalDate siguienteVencimiento = WorkshopBillingUtils.calcularSiguienteVencimientoMensualidad(inscripcion, paidMensualidades);
+                if (!siguienteVencimiento.isBefore(hoy) && !siguienteVencimiento.isAfter(hoy.plusDays(7))) {
+                    String clave = "mensualidad-proxima-" + inscripcion.getId() + "-" + paidMensualidades;
+                    if (!clavesLiberadas.contains(clave)) {
+                        String detalle = String.format(Locale.US,
+                                "La siguiente mensualidad ($%,.2f) de %s (%s) en %s vence el %s (%d/%d cubiertas).",
+                                costoMensualidad, alumnoNombre, matricula, taller, siguienteVencimiento, paidMensualidades, totalMensualidades);
+
+                        resultado.add(NotificacionDto.builder()
+                                .id(clave)
+                                .tipo("PAGO_PROXIMO_VENCER")
+                                .titulo("Mensualidad próxima a vencer")
+                                .detalle(detalle)
+                                .fecha(siguienteVencimiento.toString())
+                                .severidad("warning")
+                                .ruta(rutaPagos)
+                                .liberable(true)
+                                .metadata(Map.of(
+                                        "inscripcionId", inscripcion.getId(),
+                                        "alumno", alumnoNombre,
+                                        "matricula", matricula,
+                                        "monto", costoMensualidad,
+                                        "estado", "PROXIMO_VENCER",
+                                        "modulo", "pagos"
+                                ))
+                                .build());
+                    }
+                }
             }
         }
 
-        // 3. Alumnos sin usuarios creados
+        // 3. Alumnos activos sin cuenta de acceso creada (incluido para Super Admin y Supervisor)
         List<Alumno> alumnosSinUsuario = alumnoRepository.findAlumnosSinUsuarioConPersona(EstadoRegistro.ACTIVO);
         for (Alumno alumno : alumnosSinUsuario) {
             String clave = "alumno-sin-usuario-" + alumno.getId();
@@ -234,17 +325,24 @@ public class NotificacionServiceImpl implements NotificacionService {
                     .detalle(detalle)
                     .fecha(alumno.getCreatedAt() != null ? alumno.getCreatedAt().toLocalDate().toString() : hoy.toString())
                     .severidad("warning")
-                    .ruta("/admin/usuarios")
+                    .ruta(rutaAlumnosSinUsuario)
                     .liberable(true)
                     .metadata(Map.of(
                             "alumnoId", alumno.getId(),
                             "matricula", matricula,
-                            "nombre", alumnoNombre
+                            "nombre", alumnoNombre,
+                            "modulo", "alumnos"
                     ))
                     .build());
         }
 
-        // 4. Docentes sin usuarios creados
+        // Si el usuario autenticado es SUPERVISOR, detenerse aquí:
+        // excluir estrictamente Docentes sin usuario y alertas exclusivas de Super Admin (Monetización/Reportes).
+        if (soloSupervisor) {
+            return resultado;
+        }
+
+        // 4. Docentes sin usuarios creados (EXCLUSIVO SUPER_ADMIN)
         List<Docente> docentesSinUsuario = docenteRepository.findDocentesSinUsuarioConPersona(EstadoRegistro.ACTIVO);
         for (Docente docente : docentesSinUsuario) {
             String clave = "docente-sin-usuario-" + docente.getId();
@@ -274,12 +372,13 @@ public class NotificacionServiceImpl implements NotificacionService {
                             "docenteId", docente.getId(),
                             "codigo", codigo,
                             "nombre", docenteNombre,
-                            "especialidad", especialidad
+                            "especialidad", especialidad,
+                            "modulo", "usuarios"
                     ))
                     .build());
         }
 
-        // 5. Notificación mensual de los apartados de monetización, reportes y gráficas
+        // 5. Notificación mensual de los apartados de monetización, reportes y gráficas (EXCLUSIVO SUPER_ADMIN)
         YearMonth mesActual = YearMonth.now();
         String claveMensual = "mensual-monetizacion-" + mesActual;
         if (!clavesLiberadas.contains(claveMensual)) {
@@ -304,7 +403,8 @@ public class NotificacionServiceImpl implements NotificacionService {
                     .metadata(Map.of(
                             "periodo", mesActual.toString(),
                             "mes", nombreMes != null ? nombreMes : "",
-                            "anio", mesActual.getYear()
+                            "anio", mesActual.getYear(),
+                            "modulo", "monetizacion"
                     ))
                     .build());
         }
@@ -315,6 +415,15 @@ public class NotificacionServiceImpl implements NotificacionService {
     @Override
     @Transactional
     public void liberarNotificacion(String clave, Long usuarioId) {
+        liberarNotificacion(clave, usuarioId, false);
+    }
+
+    @Override
+    @Transactional
+    public void liberarNotificacion(String clave, Long usuarioId, boolean soloSupervisor) {
+        if (soloSupervisor && isRestrictedKeyForSupervisor(clave)) {
+            throw new AccessDeniedException("El rol Supervisor no tiene permisos para liberar notificaciones exclusivas de Super Administrador.");
+        }
         if (!notificacionLiberadaRepository.existsByClave(clave)) {
             NotificacionLiberada notif = NotificacionLiberada.builder()
                     .clave(clave)
@@ -329,7 +438,13 @@ public class NotificacionServiceImpl implements NotificacionService {
     @Override
     @Transactional
     public void liberarTodas(Long usuarioId) {
-        List<NotificacionDto> activas = obtenerNotificacionesActivas();
+        liberarTodas(usuarioId, false);
+    }
+
+    @Override
+    @Transactional
+    public void liberarTodas(Long usuarioId, boolean soloSupervisor) {
+        List<NotificacionDto> activas = obtenerNotificacionesActivas(soloSupervisor);
         LocalDateTime ahora = LocalDateTime.now();
         for (NotificacionDto notif : activas) {
             if (!notificacionLiberadaRepository.existsByClave(notif.getId())) {
@@ -341,6 +456,16 @@ public class NotificacionServiceImpl implements NotificacionService {
                 notificacionLiberadaRepository.save(entidad);
             }
         }
-        log.info("Todas las notificaciones activas ({}) fueron liberadas por usuario ID {}", activas.size(), usuarioId);
+        log.info("Todas las notificaciones activas ({}) fueron liberadas por usuario ID {} (soloSupervisor={})",
+                activas.size(), usuarioId, soloSupervisor);
+    }
+
+    private boolean isRestrictedKeyForSupervisor(String clave) {
+        if (clave == null) return false;
+        String lower = clave.toLowerCase(Locale.ROOT);
+        return lower.startsWith("docente-")
+                || lower.startsWith("mensual-monetizacion-")
+                || lower.startsWith("seguridad-")
+                || lower.startsWith("admin-");
     }
 }

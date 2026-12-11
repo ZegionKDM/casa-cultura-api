@@ -18,8 +18,20 @@ import {
   Loader2
 } from 'lucide-vue-next'
 import { useUnsavedChangesModal } from '../../../composables/useUnsavedChangesModal.js'
-import { useDocumentTemplates } from '../composables/useDocumentTemplates.js'
+import { confirmAction } from '../../../composables/useConfirmDialog.js'
+import { useToast } from '../../../composables/useToast.js'
+import {
+  useDocumentTemplates,
+  hasStoredUserSession,
+  isCurrentUserSuperAdmin
+} from '../composables/useDocumentTemplates.js'
+import {
+  FACTORY_CREDENTIAL_TEMPLATE_DEFAULTS,
+  createFactoryCredentialSettings,
+  getDefaultVigencia
+} from '../constants/documentTemplateDefaults.js'
 import { buildCredentialsPrintDocument, printIsolatedHtml } from '../../../utils/printDocument.js'
+import { resolveMediaUrl } from '../../../utils/mediaUrl.js'
 
 const props = defineProps({
   show: {
@@ -42,13 +54,15 @@ const props = defineProps({
 
 const emit = defineEmits(['close'])
 
-const paperSize = ref('letter') // 'letter' (8 por hoja) | 'legal' (10 por hoja)
+const paperSize = ref(FACTORY_CREDENTIAL_TEMPLATE_DEFAULTS.paperSize) // 'letter' (8 por hoja) | 'legal' (10 por hoja)
 const selectedVigencia = ref('')
 const selectedAlumnoIds = ref([])
 const qrMap = ref({})
 const filterSearch = ref('')
 const isPrinting = ref(false)
 const templateFeedback = ref(null) // { type: 'success' | 'error', text: string }
+
+const { showToast } = useToast()
 
 const {
   credencialTemplateUrl,
@@ -59,18 +73,14 @@ const {
 } = useDocumentTemplates()
 
 const activeBgUrl = computed(() => credencialTemplateUrl.value)
+const isSuperAdminAllowed = computed(
+  () => props.canManageDesign && (!hasStoredUserSession() || isCurrentUserSuperAdmin())
+)
 
 const { handleBackdropMouseDown, handleBackdropMouseUp } = useUnsavedChangesModal(
   () => false,
   () => emit('close')
 )
-
-function calculateDefaultVigencia() {
-  const now = new Date()
-  const year = now.getFullYear()
-  const isA = now.getMonth() < 6
-  return `Ciclo ${year}-${isA ? 'A' : 'B'}`
-}
 
 function initializeSelection() {
   if (Array.isArray(props.initialSelectedIds) && props.initialSelectedIds.length > 0) {
@@ -88,7 +98,7 @@ watch(
     if (val) {
       templateFeedback.value = null
       filterSearch.value = ''
-      selectedVigencia.value = calculateDefaultVigencia()
+      selectedVigencia.value = getDefaultVigencia()
       initializeSelection()
       generateAllQrs()
       loadTemplates()
@@ -200,7 +210,7 @@ function toggleStudent(id) {
 }
 
 async function handleCustomBgUpload(event) {
-  if (!props.canManageDesign) return
+  if (!isSuperAdminAllowed.value) return
   const input = event.target
   const file = input?.files?.[0]
   if (!file) return
@@ -208,34 +218,45 @@ async function handleCustomBgUpload(event) {
   templateFeedback.value = null
   try {
     await uploadTemplate('credencial', file)
-    templateFeedback.value = {
-      type: 'success',
-      text: 'Diseño de credencial guardado y aplicado para todos los usuarios.'
-    }
+    const msg = 'Diseño de credencial guardado y aplicado para todos los usuarios.'
+    templateFeedback.value = { type: 'success', text: msg }
+    showToast(msg, 'success')
   } catch (err) {
-    templateFeedback.value = {
-      type: 'error',
-      text: err?.message || 'No se pudo subir el diseño personalizado.'
-    }
+    const msg = err?.message || 'No se pudo subir el diseño personalizado.'
+    templateFeedback.value = { type: 'error', text: msg }
+    showToast(msg, 'error')
   } finally {
     if (input) input.value = ''
   }
 }
 
-async function removeCustomBg() {
-  if (!props.canManageDesign) return
+async function handleResetCredentialDesign() {
+  if (!isSuperAdminAllowed.value || isSavingTemplate.value) return
+
+  const confirmed = await confirmAction({
+    title: 'Restaurar diseño original de Credencial',
+    message:
+      'Se perderán las modificaciones actuales de la plantilla de credencial (fondo personalizado, formato de hoja y vigencia) y se volverá al diseño oficial de fábrica. La plantilla de diploma no se verá afectada. ¿Deseas continuar?',
+    confirmText: 'Sí, restaurar diseño',
+    cancelText: 'Cancelar',
+    variant: 'warning'
+  })
+  if (!confirmed) return
+
   templateFeedback.value = null
   try {
     await resetTemplate('credencial')
-    templateFeedback.value = {
-      type: 'success',
-      text: 'Se restableció el diseño institucional oficial de credenciales.'
-    }
+    const factoryDefaults = createFactoryCredentialSettings()
+    paperSize.value = factoryDefaults.paperSize
+    selectedVigencia.value = factoryDefaults.selectedVigencia
+
+    const msg = 'Diseño original de credencial restaurado correctamente.'
+    templateFeedback.value = { type: 'success', text: msg }
+    showToast(msg, 'success')
   } catch (err) {
-    templateFeedback.value = {
-      type: 'error',
-      text: err?.message || 'No se pudo restablecer el diseño.'
-    }
+    const msg = err?.message || 'No se pudo restablecer el diseño original de credencial.'
+    templateFeedback.value = { type: 'error', text: msg }
+    showToast(msg, 'error')
   }
 }
 
@@ -332,8 +353,8 @@ async function handlePrint() {
         </div>
 
         <!-- Custom Background Template (ONLY SUPER ADMIN) -->
-        <div v-if="canManageDesign" class="control-group" data-testid="credential-design-controls">
-          <label>Fondo de Credencial:</label>
+        <div v-if="isSuperAdminAllowed" class="control-group" data-testid="credential-design-controls">
+          <label>Plantilla de Credencial:</label>
           <div class="custom-bg-actions">
             <label
               class="btn-upload-template"
@@ -351,14 +372,15 @@ async function handlePrint() {
               />
             </label>
             <button
-              v-if="activeBgUrl"
               type="button"
               class="btn-reset-template"
-              title="Restaurar diseño oficial"
+              data-testid="reset-credential-design-btn"
+              title="Restaurar diseño original de fábrica de la credencial"
               :disabled="isSavingTemplate"
-              @click="removeCustomBg"
+              @click="handleResetCredentialDesign"
             >
               <RotateCcw :size="14" />
+              <span>Restaurar diseño original</span>
             </button>
           </div>
         </div>
@@ -523,8 +545,8 @@ async function handlePrint() {
                   <div class="card-main-body">
                     <div class="card-photo-box">
                       <img
-                        v-if="alumno.fotoUrl"
-                        :src="alumno.fotoUrl"
+                        v-if="resolveMediaUrl(alumno.fotoUrl)"
+                        :src="resolveMediaUrl(alumno.fotoUrl)"
                         alt="Foto del alumno"
                         class="card-photo-img"
                       />
@@ -557,7 +579,12 @@ async function handlePrint() {
                       </div>
                       <div class="detail-row">
                         <span class="detail-label">Estatus:</span>
-                        <span class="status-pill-print">ESTUDIANTE ACTIVO</span>
+                        <span
+                          class="status-pill-print"
+                          :class="{ inactive: ['INACTIVO', 'BAJA'].includes(alumno.estado) }"
+                        >
+                          {{ ['INACTIVO', 'BAJA'].includes(alumno.estado) ? 'INACTIVO / BAJA' : 'ESTUDIANTE ACTIVO' }}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -744,6 +771,7 @@ async function handlePrint() {
 .custom-bg-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -778,20 +806,30 @@ async function handlePrint() {
 }
 
 .btn-reset-template {
-  width: 34px;
-  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
   border-radius: 8px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #fecaca;
   background: #ffffff;
-  color: #dc2626;
-  display: grid;
-  place-items: center;
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
+  transition: opacity 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
 }
 
 .btn-reset-template:hover:not(:disabled) {
   background: #fef2f2;
-  border-color: #fca5a5;
+  border-color: #f87171;
+  color: #991b1b;
+}
+
+.btn-reset-template:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 
 .action-group {
@@ -1333,6 +1371,12 @@ async function handlePrint() {
   padding: 0.5mm 1.5mm;
   border-radius: 1mm;
   border: 0.5px solid #86efac;
+}
+
+.status-pill-print.inactive {
+  background: #fee2e2;
+  color: #b91c1c;
+  border-color: #fca5a5;
 }
 
 .card-footer-strip {

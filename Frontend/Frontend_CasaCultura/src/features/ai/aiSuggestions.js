@@ -135,16 +135,16 @@ const SUPERVISOR_SUGGESTIONS = Object.freeze({
   ],
   talleres: [
     {
-      label: 'Resumen de talleres y cupos',
-      prompt: 'Resume los cursos y talleres registrados junto con sus grupos activos y nivel de ocupación.',
+      label: 'Resumen de talleres y cuotas',
+      prompt: 'Resume los cursos y talleres registrados, sus grupos activos, categorías de edad y configuración de inscripción y mensualidad.',
     },
     {
       label: 'Talleres con mayor demanda',
       prompt: '¿Cuáles son los talleres y grupos con mayor número de inscripciones registradas actualmente?',
     },
     {
-      label: 'Disponibilidad de lugares',
-      prompt: 'Indica qué talleres o grupos aún tienen cupo disponible y cuáles están cerca de llenarse.',
+      label: 'Categorías de edad y cupos',
+      prompt: 'Indica las categorías de edad con rango de años y qué talleres o grupos aún tienen cupo disponible.',
     },
   ],
   horarios: [
@@ -164,7 +164,7 @@ const SUPERVISOR_SUGGESTIONS = Object.freeze({
   inscripciones: [
     {
       label: 'Resumen de inscripciones activas',
-      prompt: 'Dame un resumen de las inscripciones registradas, separando activas y otros estados si existen.',
+      prompt: 'Dame un resumen de las inscripciones registradas, separando activas y bajas registradas.',
     },
     {
       label: 'Distribución por taller',
@@ -185,14 +185,14 @@ const SUPERVISOR_SUGGESTIONS = Object.freeze({
       prompt: '¿Cuántos pagos pendientes o vencidos existen y qué montos representan según los registros?',
     },
     {
-      label: 'Desglose por tipo de pago',
-      prompt: 'Presenta un desglose de los pagos registrados por tipo (inscripción, mensualidad, recargo) y estatus.',
+      label: 'Cuotas por taller e inscripción',
+      prompt: 'Desglosa los pagos por concepto (inscripción, mensualidad, recargo) y qué talleres cobran inscripción o solo mensualidad.',
     },
   ],
   credenciales: [
     {
-      label: 'Alumnos listos para credencial',
-      prompt: 'Resume el total de alumnos activos disponibles para emisión de credenciales QR.',
+      label: 'Credenciales QR activas e inactivas',
+      prompt: 'Resume el total de alumnos activos con credencial QR vigente y cuántos alumnos inactivos tienen estado de baja.',
     },
     {
       label: 'Verificación de padrón activo',
@@ -278,16 +278,16 @@ const SUPER_ADMIN_SUGGESTIONS = Object.freeze({
   ],
   talleres: [
     {
-      label: 'Resumen de talleres y cupos',
-      prompt: 'Resume todos los talleres registrados, sus grupos activos, cupos y nivel de inscripción.',
+      label: 'Resumen de talleres, cuotas y grupos',
+      prompt: 'Resume todos los talleres registrados, sus grupos activos, categorías de edad, cuotas de inscripción/mensualidad y docentes asignados.',
     },
     {
       label: 'Talleres con mayor demanda',
       prompt: '¿Qué talleres presentan mayor número de inscripciones y mayor actividad registrada?',
     },
     {
-      label: 'Cobertura docente y grupos',
-      prompt: 'Revisa los talleres y grupos vigentes e identifica si hay grupos con baja ocupación o capacidad disponible.',
+      label: 'Cobertura multi-docente y cupos',
+      prompt: 'Revisa los grupos vigentes, cuántos docentes tiene asignados cada grupo y si hay capacidad disponible.',
     },
   ],
   horarios: [
@@ -342,8 +342,8 @@ const SUPER_ADMIN_SUGGESTIONS = Object.freeze({
       prompt: 'Detalla la situación de pagos pendientes y vencidos para seguimiento administrativo.',
     },
     {
-      label: 'Desglose por concepto',
-      prompt: 'Desglosa los pagos registrados por tipo de concepto (inscripción, mensualidad, recargo) y estado.',
+      label: 'Desglose por concepto y cuotas',
+      prompt: 'Desglosa los pagos registrados por concepto (inscripción, mensualidad, recargo) y estado.',
     },
   ],
   monetizacion: [
@@ -390,8 +390,8 @@ const SUPER_ADMIN_SUGGESTIONS = Object.freeze({
   ],
   credenciales: [
     {
-      label: 'Padrón elegible para credenciales',
-      prompt: 'Resume cuántos alumnos activos están registrados para la emisión de credenciales QR.',
+      label: 'Credenciales QR activas e inactivas',
+      prompt: 'Resume cuántos alumnos activos tienen credencial QR vigente y cuántos inactivos tienen estado de baja.',
     },
     {
       label: 'Distribución por talleres',
@@ -446,8 +446,8 @@ const SUPER_ADMIN_SUGGESTIONS = Object.freeze({
   ],
   bitacora: [
     {
-      label: 'Resumen de actividad reciente',
-      prompt: 'Resume los eventos y acciones más recientes registrados en la bitácora del sistema.',
+      label: 'Actividad reciente y responsables',
+      prompt: 'Resume los eventos más recientes en la bitácora indicando qué usuario responsable realizó cada acción.',
     },
     {
       label: 'Acciones clave de auditoría',

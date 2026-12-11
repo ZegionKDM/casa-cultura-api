@@ -3,6 +3,7 @@ package CasaCulturaAPI.feature.configuracion.service;
 import CasaCulturaAPI.feature.configuracion.dto.ConfiguracionInstitucionalDto;
 import CasaCulturaAPI.feature.configuracion.entity.ConfiguracionInstitucional;
 import CasaCulturaAPI.feature.configuracion.repository.ConfiguracionInstitucionalRepository;
+import CasaCulturaAPI.feature.configuracion.util.DocumentTemplateDefaults;
 import CasaCulturaAPI.shared.service.FileStorageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -19,17 +20,6 @@ public class ConfiguracionInstitucionalServiceImpl implements ConfiguracionInsti
     private final ConfiguracionInstitucionalRepository repository;
     private final FileStorageService fileStorageService;
 
-    private static final long MAX_CREDENCIAL_BYTES = 5L * 1024 * 1024;  // 5 MB
-    private static final long MAX_DIPLOMA_BYTES = 10L * 1024 * 1024;    // 10 MB
-
-    private static final String DEFAULT_NOMBRE = "Casa de la Cultura del H. Ayuntamiento de la Heroica Ciudad de Tlaxiaco";
-    private static final String DEFAULT_CORTO = "Casa de la Cultura de Tlaxiaco";
-    private static final String DEFAULT_DIRECCION = "Fray Lucero #1, Barrio San Diego, Heroica Ciudad de Tlaxiaco, Oax.";
-    private static final String DEFAULT_TELEFONO = "953 552 0214";
-    private static final String DEFAULT_CORREO = "casacultura@tlaxiaco.gob.mx";
-    private static final String DEFAULT_DIRECTOR = "Dirección de Cultura y Recreación";
-    private static final String DEFAULT_HORARIO = "Lunes a Viernes de 8:00 AM a 6:00 PM, Sábados de 9:00 AM a 2:00 PM";
-
     /**
      * Calcula automáticamente el ciclo escolar activo de acuerdo con el año actual
      * y la regla semestral:
@@ -45,17 +35,7 @@ public class ConfiguracionInstitucionalServiceImpl implements ConfiguracionInsti
     @Override
     @Transactional
     public ConfiguracionInstitucionalDto obtener() {
-        ConfiguracionInstitucional config = repository.findAll().stream().findFirst()
-                .orElseGet(() -> repository.save(ConfiguracionInstitucional.builder()
-                        .nombreInstitucion(DEFAULT_NOMBRE)
-                        .nombreCorto(DEFAULT_CORTO)
-                        .direccion(DEFAULT_DIRECCION)
-                        .telefono(DEFAULT_TELEFONO)
-                        .correo(DEFAULT_CORREO)
-                        .director(DEFAULT_DIRECTOR)
-                        .horarioAtencion(DEFAULT_HORARIO)
-                        .cicloActivo(calcularCicloActual())
-                        .build()));
+        ConfiguracionInstitucional config = getOrCreateConfig();
 
         // Si el ciclo guardado estuviera nulo o en blanco, asegurar el ciclo activo actual calculado
         if (config.getCicloActivo() == null || config.getCicloActivo().isBlank()) {
@@ -73,13 +53,13 @@ public class ConfiguracionInstitucionalServiceImpl implements ConfiguracionInsti
                 .orElseGet(() -> ConfiguracionInstitucional.builder().build());
 
         config.setNombreInstitucion(dto.getNombreInstitucion().trim());
-        config.setNombreCorto(dto.getNombreCorto() != null ? dto.getNombreCorto().trim() : DEFAULT_CORTO);
-        config.setDireccion(dto.getDireccion() != null ? dto.getDireccion().trim() : DEFAULT_DIRECCION);
-        config.setTelefono(dto.getTelefono() != null ? dto.getTelefono().trim() : DEFAULT_TELEFONO);
-        config.setCorreo(dto.getCorreo() != null ? dto.getCorreo().trim() : DEFAULT_CORREO);
-        config.setDirector(dto.getDirector() != null ? dto.getDirector().trim() : DEFAULT_DIRECTOR);
-        config.setHorarioAtencion(dto.getHorarioAtencion() != null ? dto.getHorarioAtencion().trim() : DEFAULT_HORARIO);
-        
+        config.setNombreCorto(dto.getNombreCorto() != null ? dto.getNombreCorto().trim() : DocumentTemplateDefaults.DEFAULT_NOMBRE_CORTO);
+        config.setDireccion(dto.getDireccion() != null ? dto.getDireccion().trim() : DocumentTemplateDefaults.DEFAULT_DIRECCION);
+        config.setTelefono(dto.getTelefono() != null ? dto.getTelefono().trim() : DocumentTemplateDefaults.DEFAULT_TELEFONO);
+        config.setCorreo(dto.getCorreo() != null ? dto.getCorreo().trim() : DocumentTemplateDefaults.DEFAULT_CORREO);
+        config.setDirector(dto.getDirector() != null ? dto.getDirector().trim() : DocumentTemplateDefaults.DEFAULT_DIRECTOR);
+        config.setHorarioAtencion(dto.getHorarioAtencion() != null ? dto.getHorarioAtencion().trim() : DocumentTemplateDefaults.DEFAULT_HORARIO);
+
         // Ciclo escolar activo: si viene nulo, en blanco o "AUTO", se calcula automáticamente según la fecha
         String ciclo = (dto.getCicloActivo() != null && !dto.getCicloActivo().isBlank() && !"AUTO".equalsIgnoreCase(dto.getCicloActivo().trim()))
                 ? dto.getCicloActivo().trim()
@@ -94,16 +74,19 @@ public class ConfiguracionInstitucionalServiceImpl implements ConfiguracionInsti
     @Transactional
     public ConfiguracionInstitucionalDto actualizarPlantilla(String tipo, MultipartFile archivo) {
         String normalizedTipo = normalizeTemplateType(tipo);
-        long maxBytes = "diploma".equals(normalizedTipo) ? MAX_DIPLOMA_BYTES : MAX_CREDENCIAL_BYTES;
+        boolean isDiploma = DocumentTemplateDefaults.TIPO_DIPLOMA.equals(normalizedTipo);
+        long maxBytes = isDiploma
+                ? DocumentTemplateDefaults.MAX_DIPLOMA_BYTES
+                : DocumentTemplateDefaults.MAX_CREDENCIAL_BYTES;
 
         String nuevaUrl = fileStorageService.guardarPlantilla(archivo, normalizedTipo, maxBytes);
         ConfiguracionInstitucional config = getOrCreateConfig();
 
-        String anteriorUrl = "diploma".equals(normalizedTipo)
+        String anteriorUrl = isDiploma
                 ? config.getDiplomaPlantillaUrl()
                 : config.getCredencialPlantillaUrl();
 
-        if ("diploma".equals(normalizedTipo)) {
+        if (isDiploma) {
             config.setDiplomaPlantillaUrl(nuevaUrl);
         } else {
             config.setCredencialPlantillaUrl(nuevaUrl);
@@ -120,16 +103,18 @@ public class ConfiguracionInstitucionalServiceImpl implements ConfiguracionInsti
     @Transactional
     public ConfiguracionInstitucionalDto restablecerPlantilla(String tipo) {
         String normalizedTipo = normalizeTemplateType(tipo);
+        boolean isDiploma = DocumentTemplateDefaults.TIPO_DIPLOMA.equals(normalizedTipo);
         ConfiguracionInstitucional config = getOrCreateConfig();
 
-        String anteriorUrl = "diploma".equals(normalizedTipo)
+        String anteriorUrl = isDiploma
                 ? config.getDiplomaPlantillaUrl()
                 : config.getCredencialPlantillaUrl();
 
-        if ("diploma".equals(normalizedTipo)) {
-            config.setDiplomaPlantillaUrl(null);
+        // Restaura exclusivamente la plantilla solicitada al valor original de fábrica, sin afectar la otra
+        if (isDiploma) {
+            config.setDiplomaPlantillaUrl(DocumentTemplateDefaults.DEFAULT_DIPLOMA_PLANTILLA_URL);
         } else {
-            config.setCredencialPlantillaUrl(null);
+            config.setCredencialPlantillaUrl(DocumentTemplateDefaults.DEFAULT_CREDENCIAL_PLANTILLA_URL);
         }
 
         ConfiguracionInstitucional saved = repository.save(config);
@@ -142,14 +127,16 @@ public class ConfiguracionInstitucionalServiceImpl implements ConfiguracionInsti
     private ConfiguracionInstitucional getOrCreateConfig() {
         return repository.findAll().stream().findFirst()
                 .orElseGet(() -> repository.save(ConfiguracionInstitucional.builder()
-                        .nombreInstitucion(DEFAULT_NOMBRE)
-                        .nombreCorto(DEFAULT_CORTO)
-                        .direccion(DEFAULT_DIRECCION)
-                        .telefono(DEFAULT_TELEFONO)
-                        .correo(DEFAULT_CORREO)
-                        .director(DEFAULT_DIRECTOR)
-                        .horarioAtencion(DEFAULT_HORARIO)
+                        .nombreInstitucion(DocumentTemplateDefaults.DEFAULT_NOMBRE_INSTITUCION)
+                        .nombreCorto(DocumentTemplateDefaults.DEFAULT_NOMBRE_CORTO)
+                        .direccion(DocumentTemplateDefaults.DEFAULT_DIRECCION)
+                        .telefono(DocumentTemplateDefaults.DEFAULT_TELEFONO)
+                        .correo(DocumentTemplateDefaults.DEFAULT_CORREO)
+                        .director(DocumentTemplateDefaults.DEFAULT_DIRECTOR)
+                        .horarioAtencion(DocumentTemplateDefaults.DEFAULT_HORARIO)
                         .cicloActivo(calcularCicloActual())
+                        .credencialPlantillaUrl(DocumentTemplateDefaults.DEFAULT_CREDENCIAL_PLANTILLA_URL)
+                        .diplomaPlantillaUrl(DocumentTemplateDefaults.DEFAULT_DIPLOMA_PLANTILLA_URL)
                         .build()));
     }
 
@@ -158,7 +145,8 @@ public class ConfiguracionInstitucionalServiceImpl implements ConfiguracionInsti
             throw new IllegalArgumentException("Tipo de plantilla no especificado. Usa 'credencial' o 'diploma'.");
         }
         String normalized = tipo.trim().toLowerCase(Locale.ROOT);
-        if (!"credencial".equals(normalized) && !"diploma".equals(normalized)) {
+        if (!DocumentTemplateDefaults.TIPO_CREDENCIAL.equals(normalized)
+                && !DocumentTemplateDefaults.TIPO_DIPLOMA.equals(normalized)) {
             throw new IllegalArgumentException("Tipo de plantilla no válido: " + tipo + ". Valores permitidos: 'credencial', 'diploma'.");
         }
         return normalized;

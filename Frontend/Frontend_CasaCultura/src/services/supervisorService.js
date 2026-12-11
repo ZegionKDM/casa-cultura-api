@@ -20,6 +20,18 @@ export function updateStudent(id, student) {
 }
 
 export function deactivateStudent(id) {
+  return apiRequest(`/api/v1/alumnos/${id}/desactivar`, {
+    method: 'PATCH',
+  })
+}
+
+export function activateStudent(id) {
+  return apiRequest(`/api/v1/alumnos/${id}/activar`, {
+    method: 'PATCH',
+  })
+}
+
+export function deleteStudent(id) {
   return apiRequest(`/api/v1/alumnos/${id}`, {
     method: 'DELETE',
   })

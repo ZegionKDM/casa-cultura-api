@@ -183,6 +183,7 @@ public class TeacherPortalServiceImpl implements TeacherPortalService {
         int retardos = 0;
         int faltas = 0;
         int total = 0;
+        List<String> alumnosBloqueados = new ArrayList<>();
 
         LocalDateTime now = LocalDateTime.now();
 
@@ -196,6 +197,16 @@ public class TeacherPortalServiceImpl implements TeacherPortalService {
 
             if (inscripcion.getEstado() != EstadoInscripcion.ACTIVA) {
                 // Rule: una inscripción dada de baja no debe generar asistencias
+                continue;
+            }
+
+            Alumno alumno = inscripcion.getAlumno();
+            if (alumno.getEstado() != EstadoRegistro.ACTIVO) {
+                Persona p = alumno.getPersona();
+                String nombreCompleto = p != null
+                        ? (p.getNombre() + " " + (p.getApellidoPaterno() != null ? p.getApellidoPaterno() : "") + " " + (p.getApellidoMaterno() != null ? p.getApellidoMaterno() : "")).trim()
+                        : alumno.getMatricula();
+                alumnosBloqueados.add(nombreCompleto.isEmpty() ? alumno.getMatricula() : nombreCompleto);
                 continue;
             }
 
@@ -217,12 +228,24 @@ public class TeacherPortalServiceImpl implements TeacherPortalService {
             else if (item.getEstado() == EstadoAsistencia.FALTA) faltas++;
         }
 
+        if (total == 0 && !alumnosBloqueados.isEmpty()) {
+            if (alumnosBloqueados.size() == 1) {
+                throw new IllegalArgumentException("Asistencia bloqueada: el alumno " + alumnosBloqueados.get(0) + " se encuentra dado de baja (INACTIVO).");
+            }
+            throw new IllegalArgumentException("Asistencia bloqueada: los alumnos " + String.join(", ", alumnosBloqueados) + " se encuentran dados de baja (INACTIVO).");
+        }
+
+        String mensaje = "Pase de lista registrado correctamente para " + total + " alumno(s).";
+        if (!alumnosBloqueados.isEmpty()) {
+            mensaje += " Asistencia bloqueada por estatus INACTIVO: " + String.join(", ", alumnosBloqueados) + ".";
+        }
+
         return BatchAttendanceResponse.builder()
                 .totalProcesadas(total)
                 .presentes(presentes)
                 .retardos(retardos)
                 .faltas(faltas)
-                .mensaje("Pase de lista registrado correctamente para " + total + " alumno(s).")
+                .mensaje(mensaje)
                 .build();
     }
 
@@ -320,6 +343,7 @@ public class TeacherPortalServiceImpl implements TeacherPortalService {
                 .nombreGrupo(i.getGrupo().getNombreGrupo())
                 .fechaInscripcion(i.getFechaInscripcion())
                 .estadoInscripcion(i.getEstado())
+                .estadoAlumno(alumno.getEstado())
                 .totalAsistencias(presents)
                 .totalRetardos(delays)
                 .totalFaltas(absences)

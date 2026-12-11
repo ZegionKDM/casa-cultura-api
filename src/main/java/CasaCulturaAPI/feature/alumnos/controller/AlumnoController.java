@@ -41,8 +41,34 @@ public class AlumnoController {
                 java.util.Map.of("matricula", service.calcularSiguienteMatricula())));
     }
 
+    @GetMapping("/importacion/plantilla")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<byte[]> descargarPlantillaImportacion(
+            @RequestParam(name = "formato", defaultValue = "xlsx") String formato) {
+        boolean isCsv = "csv".equalsIgnoreCase(formato);
+        byte[] content = service.generarPlantillaImportacion(isCsv ? "csv" : "xlsx");
+        String filename = isCsv ? "plantilla_alumnos_sigec.csv" : "plantilla_alumnos_sigec.xlsx";
+        String mediaType = isCsv
+                ? "text/csv; charset=UTF-8"
+                : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                .header(org.springframework.http.HttpHeaders.CONTENT_TYPE, mediaType)
+                .body(content);
+    }
+
+    @PostMapping(value = "/importacion", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> importarMasivo(
+            @RequestParam("archivo") org.springframework.web.multipart.MultipartFile archivo) {
+        var resultado = service.importarMasivo(archivo);
+        String msg = String.format("Importación finalizada: %d alumno(s) registrados, %d fila(s) con error.",
+                resultado.getImportados(), resultado.getErroresCount());
+        return ResponseEntity.ok(new ApiResponse<>(true, msg, resultado));
+    }
+
     @GetMapping("/sin-usuario")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
     public ResponseEntity<ApiResponse<?>> listarSinUsuario() {
         return ResponseEntity.ok(new ApiResponse<>(true, "Alumnos sin usuario obtenidos correctamente.",
                 usuarioAccountService.listarPersonasSinUsuario().get("alumnos")));
@@ -70,7 +96,7 @@ public class AlumnoController {
     }
 
     @PostMapping("/{id}/usuario")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
     public ResponseEntity<ApiResponse<?>> crearUsuario(
             @PathVariable Long id,
             @RequestBody(required = false) CrearUsuarioDirectoRequest request) {
@@ -100,10 +126,24 @@ public class AlumnoController {
         return ResponseEntity.ok(new ApiResponse<>(true, "Fotografía actualizada exitosamente.", java.util.Map.of("url", url)));
     }
 
-    @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PatchMapping("/{id}/desactivar")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
     public ResponseEntity<ApiResponse<?>> desactivar(@PathVariable Long id) {
         service.desactivar(id);
-        return ResponseEntity.ok(new ApiResponse<>(true, "Alumno desactivado.", null));
+        return ResponseEntity.ok(new ApiResponse<>(true, "Alumno dado de baja exitosamente.", null));
+    }
+
+    @PatchMapping("/{id}/activar")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> activar(@PathVariable Long id) {
+        service.activar(id);
+        return ResponseEntity.ok(new ApiResponse<>(true, "Alumno reactivado exitosamente.", null));
+    }
+
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> eliminar(@PathVariable Long id) {
+        service.eliminar(id);
+        return ResponseEntity.ok(new ApiResponse<>(true, "Alumno eliminado permanentemente.", null));
     }
 }

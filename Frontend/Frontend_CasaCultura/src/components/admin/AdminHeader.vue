@@ -19,10 +19,12 @@ import {
 import AppTopbar from '../common/AppTopbar.vue'
 import { apiRequest, clearStoredSession } from '../../services/apiService'
 import { notifyAllAutomaticPayments } from '../../services/superAdminService.js'
+import { useRealtimeSync } from '../../composables/useRealtimeSync.js'
 import { toggleAdminSidebar } from './adminNavState.js'
 
 const route = useRoute()
 const router = useRouter()
+const { subscribe: subscribeRealtime } = useRealtimeSync()
 
 const topbarRef = ref(null)
 const showNotifications = ref(false)
@@ -99,20 +101,28 @@ const handleSendPaymentEmails = async () => {
   }
 }
 
-const loadNotifications = async () => {
+const loadNotifications = async ({ silent = false } = {}) => {
   try {
-    isLoadingNotifications.value = true
+    if (!silent) {
+      isLoadingNotifications.value = true
+    }
     const data = await apiRequest('/api/v1/notificaciones')
     if (Array.isArray(data)) {
       notifications.value = data
-      checkLoginReminder()
+      if (!silent) {
+        checkLoginReminder()
+      }
     } else {
       notifications.value = []
     }
   } catch (err) {
-    console.error('Error al cargar notificaciones:', err)
+    if (!silent) {
+      console.error('Error al cargar notificaciones:', err)
+    }
   } finally {
-    isLoadingNotifications.value = false
+    if (!silent) {
+      isLoadingNotifications.value = false
+    }
   }
 }
 
@@ -182,6 +192,12 @@ onMounted(() => {
     document.addEventListener('click', handleClickOutside)
   }
   loadNotifications()
+  subscribeRealtime(
+    () => {
+      loadNotifications({ silent: true })
+    },
+    { modules: ['ALUMNOS', 'DOCENTES', 'USUARIOS', 'PAGOS', 'INSCRIPCIONES'], debounceMs: 350 }
+  )
 })
 
 onBeforeUnmount(() => {
@@ -528,16 +544,17 @@ const handleLogout = async () => {
   top: calc(100% + 10px);
   right: 0;
   z-index: 100;
-  background: #ffffff;
-  border: 1px solid #e1e5ec;
+  background: var(--topbar-dropdown-bg, var(--surface-bg, #ffffff));
+  border: 1px solid var(--border-color, #e1e5ec);
   border-radius: 12px;
-  box-shadow: 0 16px 36px rgb(25 35 55 / 18%);
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.22);
   width: min(390px, calc(100vw - 32px));
   max-height: 520px;
   display: flex;
   flex-direction: column;
   padding: 0;
   overflow: hidden;
+  color: var(--text-primary, #1e293b);
 }
 
 .notifications-header {
@@ -545,8 +562,8 @@ const handleLogout = async () => {
   align-items: center;
   justify-content: space-between;
   padding: 14px 16px;
-  background: #f8fafc;
-  border-bottom: 1px solid #edf0f4;
+  background: var(--surface-subtle, #f8fafc);
+  border-bottom: 1px solid var(--border-color, #edf0f4);
 }
 
 .notif-header-title {
@@ -557,15 +574,16 @@ const handleLogout = async () => {
 
 .notifications-header h3 {
   margin: 0;
-  color: #1e293b;
+  color: var(--text-primary, #1e293b);
   font-size: 15px;
   font-weight: 700;
 }
 
 .notif-count-badge {
   font-size: 11px;
-  background: #e0e7ff;
-  color: #3730a3;
+  background: var(--accent-soft-bg, #e0e7ff);
+  color: var(--accent-soft-text, #3730a3);
+  border: 1px solid var(--accent-soft-border, transparent);
   padding: 1px 7px;
   border-radius: 12px;
   font-weight: 700;
@@ -576,32 +594,33 @@ const handleLogout = async () => {
   align-items: center;
   gap: 4px;
   background: transparent;
-  border: none;
-  color: #4338ca;
+  border: 1px solid transparent;
+  color: var(--accent-primary, #4338ca);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 6px;
-  transition: all 0.2s ease;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 
 .liberar-todas-btn:hover {
-  background: #eef2ff;
-  color: #312e81;
+  background: var(--accent-soft-bg, #eef2ff);
+  border-color: var(--accent-soft-border, transparent);
+  color: var(--accent-soft-text, #312e81);
 }
 
 .notifications-loading {
   padding: 28px;
   text-align: center;
   font-size: 13px;
-  color: #94a3b8;
+  color: var(--text-muted, #94a3b8);
 }
 
 .notifications-empty {
   padding: 36px 20px;
   text-align: center;
-  color: #64748b;
+  color: var(--text-secondary, #64748b);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -615,12 +634,12 @@ const handleLogout = async () => {
 .notifications-empty p {
   margin: 0;
   font-size: 14px;
-  color: #1e293b;
+  color: var(--text-primary, #1e293b);
 }
 
 .notifications-empty span {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--text-muted, #94a3b8);
 }
 
 .notifications-list {
@@ -630,6 +649,7 @@ const handleLogout = async () => {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  overscroll-behavior: contain;
 }
 
 .notification-item {
@@ -638,15 +658,14 @@ const handleLogout = async () => {
   gap: 10px;
   padding: 10px;
   border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #edf0f4;
+  background: var(--surface-bg, #ffffff);
+  border: 1px solid var(--border-color, #edf0f4);
   border-left-width: 4px;
-  transition: all 0.2s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
 }
 
 .notification-item:hover {
-  background: #f8fafc;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
+  background: var(--surface-subtle, #f8fafc);
 }
 
 .notification-item.severidad-danger {
@@ -672,18 +691,18 @@ const handleLogout = async () => {
 }
 
 .severidad-danger .notif-icon-box {
-  background: #fef2f2;
-  color: #dc2626;
+  background: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
 }
 
 .severidad-warning .notif-icon-box {
-  background: #fffbeb;
+  background: rgba(245, 158, 11, 0.15);
   color: #d97706;
 }
 
 .severidad-info .notif-icon-box {
-  background: #eff6ff;
-  color: #2563eb;
+  background: rgba(59, 130, 246, 0.15);
+  color: #3b82f6;
 }
 
 .notif-body {
@@ -702,20 +721,20 @@ const handleLogout = async () => {
 
 .notif-title-row strong {
   font-size: 13px;
-  color: #1e293b;
+  color: var(--text-primary, #1e293b);
   font-weight: 600;
   line-height: 1.3;
 }
 
 .notif-date {
   font-size: 10px;
-  color: #94a3b8;
+  color: var(--text-muted, #94a3b8);
   white-space: nowrap;
 }
 
 .notif-detail {
   font-size: 12px;
-  color: #64748b;
+  color: var(--text-secondary, #64748b);
   margin: 0;
   line-height: 1.35;
   cursor: pointer;
@@ -727,12 +746,12 @@ const handleLogout = async () => {
   justify-content: space-between;
   margin-top: 8px;
   padding-top: 6px;
-  border-top: 1px dashed #f1f5f9;
+  border-top: 1px dashed var(--border-color, #e2e8f0);
 }
 
 .notif-link-btn {
   font-size: 11px;
-  color: #4338ca;
+  color: var(--accent-primary, #4338ca);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -749,19 +768,20 @@ const handleLogout = async () => {
 
 .liberar-single-btn {
   font-size: 11px;
-  color: #64748b;
-  background: #f1f5f9;
-  border: none;
+  color: var(--text-secondary, #64748b);
+  background: var(--surface-subtle, #f1f5f9);
+  border: 1px solid var(--border-color, transparent);
   border-radius: 4px;
   padding: 3px 8px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 
 .liberar-single-btn:hover {
-  background: #fee2e2;
-  color: #dc2626;
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #ef4444;
 }
 
 @media (max-width: 768px) {

@@ -9,6 +9,7 @@ import {
   Mail,
   Loader2
 } from 'lucide-vue-next'
+import { formatCurrency } from '../../../utils/workshopBilling.js'
 
 const props = defineProps({
   items: {
@@ -101,14 +102,23 @@ function getNotifyTooltip(item) {
           <td>
             <div style="display: flex; flex-direction: column; gap: 3px;">
               <strong>{{ item.taller }}</strong>
-              <div style="display: flex; align-items: center; gap: 6px;">
+              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                 <span class="cell-sub">{{ item.nombreGrupo }}</span>
                 <span v-if="item.isVerano" class="status verano" style="padding: 2px 7px; font-size: 10px;">
                   <Sun :size="11" style="margin-right: 2px;" /> Curso de Verano
                 </span>
-                <span v-else class="cell-sub" style="font-size: 10px; color: #475569; font-weight: 600;">
-                  Regular
-                </span>
+                <template v-else>
+                  <span class="cell-sub" style="font-size: 10px; color: #475569; font-weight: 600;">
+                    Regular
+                  </span>
+                  <span
+                    v-if="item.cobraInscripcion === false"
+                    class="tag-badge"
+                    style="background: #e0f2fe; color: #0369a1; font-size: 10px; padding: 1px 6px;"
+                  >
+                    Sin Inscripción
+                  </span>
+                </template>
               </div>
             </div>
           </td>
@@ -135,7 +145,7 @@ function getNotifyTooltip(item) {
               <strong :class="apartado === 'PENDIENTES' ? 'text-danger' : 'text-success'">
                 {{ item.montoTexto }}
               </strong>
-              <span v-if="item.esCuotaFija" class="badge-tag-fixed">Fijo</span>
+              <span v-if="item.esCuotaFija" class="badge-tag-fixed">Taller</span>
             </div>
             <div v-else>
               <span class="cell-sub">-</span>
@@ -188,7 +198,9 @@ function getNotifyTooltip(item) {
                 @click="emit('open-cobro', item)"
               >
                 <CreditCard :size="14" />
-                <span>Cobrar {{ item.isVerano ? 'Verano' : (item.suggestedTipoPago === 'INSCRIPCION' ? 'Inscripción ($500)' : 'Mensualidad ($400)') }}</span>
+                <span>
+                  Cobrar {{ item.isVerano ? 'Verano' : (item.suggestedTipoPago === 'INSCRIPCION' ? `Inscripción (${formatCurrency(item.suggestedMonto)})` : `Mensualidad (${formatCurrency(item.suggestedMonto)})`) }}
+                </span>
               </button>
 
               <template v-else>
@@ -200,7 +212,7 @@ function getNotifyTooltip(item) {
                   @click="emit('open-cobro', item)"
                 >
                   <AlertTriangle :size="14" />
-                  <span>Cobrar Próx. Mes ($400)</span>
+                  <span>Cobrar Próx. Mes ({{ formatCurrency(item.suggestedMonto) }})</span>
                 </button>
 
                 <button
@@ -212,20 +224,17 @@ function getNotifyTooltip(item) {
                   @click="emit('open-cobro', item)"
                 >
                   <Calendar :size="14" />
-                  <span>Adelantar Mes ($400)</span>
+                  <span>Adelantar Mes ({{ formatCurrency(item.suggestedMonto) }})</span>
                 </button>
 
-                <button
+                <span
                   v-else
-                  type="button"
-                  class="quick-pay-btn"
-                  style="background: #10b981;"
-                  title="Ver detalles o nuevo cobro adicional"
-                  @click="emit('open-cobro', item)"
+                  class="status paid"
+                  style="padding: 6px 10px; font-size: 12px;"
                 >
                   <CheckCircle2 :size="14" />
-                  <span>Registrar Pago</span>
-                </button>
+                  <span>Ciclo Cubierto</span>
+                </span>
               </template>
             </div>
           </td>

@@ -1,7 +1,21 @@
 import { reactive, ref } from 'vue'
-import { getSuperAdminData } from '../../../services/superAdminService.js'
+import { getSuperAdminData, getSuperAdminModules } from '../../../services/superAdminService.js'
+import { useToast } from '../../../composables/useToast.js'
 
-// Centralized reactive state shared across admin features
+const SSE_MODULE_TO_DATA_KEYS = {
+  ALUMNOS: ['alumnos'],
+  DOCENTES: ['docentes', 'asignacionesDocentes'],
+  TALLERES: ['cursos', 'ofertas', 'grupos'],
+  GRUPOS: ['grupos', 'asignacionesDocentes', 'horarios'],
+  HORARIOS: ['horarios'],
+  CATEGORIAS: ['categorias'],
+  INSCRIPCIONES: ['inscripciones', 'grupos', 'pagos'],
+  PAGOS: ['pagos'],
+  ASISTENCIAS: ['asistencias'],
+  USUARIOS: ['usuarios', 'roles']
+}
+
+// Centralized reactive state shared across admin & supervisor features
 const data = reactive({
   alumnos: [],
   docentes: [],
@@ -19,44 +33,134 @@ const data = reactive({
 })
 
 const isLoading = ref(false)
+const isSyncing = ref(false)
 const hasLoaded = ref(false)
-const toast = reactive({
-  show: false,
-  message: '',
-  type: 'success'
-})
+let inFlightPromise = null
+let queuedSilentRefresh = false
+const queuedModuleKeys = new Set()
+const { toast, showToast } = useToast()
 
-let toastTimeout = null
+function applyDataPatch(patch) {
+  if (!patch || typeof patch !== 'object') return
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== null && value !== undefined && Object.prototype.hasOwnProperty.call(data, key)) {
+      data[key] = value
+    }
+  }
+}
+
+function resolveDataKeysForModules(modules = []) {
+  const keys = new Set()
+  for (const mod of modules || []) {
+    const normalized = String(mod || '').toUpperCase()
+    const mapped = SSE_MODULE_TO_DATA_KEYS[normalized]
+    if (Array.isArray(mapped)) {
+      mapped.forEach((k) => keys.add(k))
+    }
+  }
+  return [...keys]
+}
 
 export function useAdminData() {
-  function showToast(message, type = 'success') {
-    if (toastTimeout) clearTimeout(toastTimeout)
-    toast.message = message
-    toast.type = type
-    toast.show = true
-    const timeoutDuration = type === 'error' ? 5500 : 3500
-    toastTimeout = setTimeout(() => {
-      toast.show = false
-    }, timeoutDuration)
-  }
 
-  async function loadAllData(force = false) {
-    if (isLoading.value) return
+  async function loadAllData(force = false, options = {}) {
+    const silent = Boolean(options?.silent)
+
+    if (inFlightPromise) {
+      if (force || silent) {
+        queuedSilentRefresh = true
+      }
+      return inFlightPromise
+    }
     if (hasLoaded.value && !force) return
 
-    isLoading.value = true
-    try {
-      const res = await getSuperAdminData()
-      Object.assign(data, res)
-      hasLoaded.value = true
-    } catch (err) {
-      console.warn('Advertencia al sincronizar datos globales:', err)
-      if (force) {
-        showToast(err.message || 'Error cargando información', 'error')
-      }
-    } finally {
-      isLoading.value = false
+    if (silent) {
+      isSyncing.value = true
+    } else {
+      isLoading.value = true
     }
+
+    inFlightPromise = (async () => {
+      try {
+        const res = await getSuperAdminData()
+        applyDataPatch(res)
+        hasLoaded.value = true
+      } catch (err) {
+        console.warn('Advertencia al sincronizar datos globales:', err)
+        if (force && !silent) {
+          showToast(err.message || 'Error cargando información', 'error')
+        }
+      } finally {
+        inFlightPromise = null
+        if (silent) {
+          isSyncing.value = false
+        } else {
+          isLoading.value = false
+        }
+      }
+
+      if (queuedSilentRefresh) {
+        queuedSilentRefresh = false
+        queuedModuleKeys.clear()
+        await loadAllData(true, { silent: true })
+      } else if (queuedModuleKeys.size > 0) {
+        const nextKeys = [...queuedModuleKeys]
+        queuedModuleKeys.clear()
+        await refreshDataKeys(nextKeys)
+      }
+    })()
+
+    return inFlightPromise
+  }
+
+  async function refreshDataKeys(keys = []) {
+    const uniqueKeys = [...new Set((keys || []).filter(Boolean))]
+    if (uniqueKeys.length === 0) return
+
+    if (!hasLoaded.value) {
+      return loadAllData(true, { silent: true })
+    }
+
+    if (inFlightPromise) {
+      uniqueKeys.forEach((k) => queuedModuleKeys.add(k))
+      return inFlightPromise
+    }
+
+    isSyncing.value = true
+    inFlightPromise = (async () => {
+      try {
+        const patch = await getSuperAdminModules(uniqueKeys)
+        applyDataPatch(patch)
+      } catch (err) {
+        console.warn('Advertencia al sincronizar módulos en tiempo real:', err)
+      } finally {
+        inFlightPromise = null
+        isSyncing.value = false
+      }
+
+      if (queuedSilentRefresh) {
+        queuedSilentRefresh = false
+        queuedModuleKeys.clear()
+        await loadAllData(true, { silent: true })
+      } else if (queuedModuleKeys.size > 0) {
+        const nextKeys = [...queuedModuleKeys]
+        queuedModuleKeys.clear()
+        await refreshDataKeys(nextKeys)
+      }
+    })()
+
+    return inFlightPromise
+  }
+
+  async function refreshModules(modules = [], options = {}) {
+    const keys = resolveDataKeysForModules(modules)
+    if (keys.length === 0) {
+      if (options?.fallbackFull) {
+        return loadAllData(true, { silent: true })
+      }
+      return
+    }
+    return refreshDataKeys(keys)
   }
 
   function exportToCsv(filename, rows) {
@@ -85,10 +189,12 @@ export function useAdminData() {
   return {
     data,
     isLoading,
+    isSyncing,
     hasLoaded,
     toast,
     showToast,
     loadAllData,
+    refreshModules,
     exportToCsv
   }
 }

@@ -3,6 +3,7 @@ package CasaCulturaAPI.feature.inscripciones.service;
 import CasaCulturaAPI.exception.ResourceNotFoundException;
 import CasaCulturaAPI.feature.alumnos.repository.AlumnoRepository;
 import CasaCulturaAPI.feature.asistencias.repository.AsistenciaRepository;
+import CasaCulturaAPI.feature.bitacora.service.BitacoraService;
 import CasaCulturaAPI.feature.catalogo.repository.GrupoRepository;
 import CasaCulturaAPI.feature.catalogo.repository.HorarioRepository;
 import CasaCulturaAPI.feature.inscripciones.dto.request.InscripcionBatchRequest;
@@ -15,6 +16,7 @@ import CasaCulturaAPI.feature.pagos.dto.response.PagoResponse;
 import CasaCulturaAPI.feature.pagos.repository.PagoRepository;
 import CasaCulturaAPI.feature.pagos.service.PagoNotificationService;
 import CasaCulturaAPI.shared.entity.*;
+import CasaCulturaAPI.shared.util.WorkshopBillingUtils;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,7 +29,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -44,6 +49,7 @@ public class EnrollmentServiceImpl implements EnrollmentService {
     private final PagoRepository pagoRepository;
     private final AsistenciaRepository asistenciaRepository;
     private final PagoNotificationService pagoNotificationService;
+    private final BitacoraService bitacoraService;
 
     @PostConstruct
     @Transactional
@@ -74,7 +80,26 @@ public class EnrollmentServiceImpl implements EnrollmentService {
 
         validarNoEmpalmeHorarios(alumno, grupo);
 
-        return toResponse(inscripcionRepository.save(Inscripcion.builder().alumno(alumno).grupo(grupo).build()));
+        Inscripcion saved = inscripcionRepository.save(Inscripcion.builder().alumno(alumno).grupo(grupo).build());
+        String nombreAlumno = formatNombrePersona(alumno.getPersona(), "Alumno #" + alumno.getId());
+        Map<String, Object> detalles = new LinkedHashMap<>();
+        detalles.put("alumno", nombreAlumno);
+        detalles.put("matricula", alumno.getMatricula());
+        detalles.put("grupo", grupo.getNombreGrupo());
+        detalles.put("estado", saved.getEstado().name());
+        bitacoraService.registrarEvento(
+                "INSCRIPCIONES",
+                "REGISTRO DE INSCRIPCIÓN",
+                "CREACION",
+                saved.getId(),
+                nombreAlumno + " en " + grupo.getNombreGrupo(),
+                "Matrícula: " + (alumno.getMatricula() != null ? alumno.getMatricula() : "N/A"),
+                "inscribió al alumno " + nombreAlumno + " en el grupo " + grupo.getNombreGrupo(),
+                "FOLIO-" + saved.getId(),
+                saved.getEstado().name(),
+                detalles
+        );
+        return toResponse(saved);
     }
 
     @Override @Transactional
@@ -128,13 +153,32 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         Inscripcion inscripcion = inscripcionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Inscripción no encontrada."));
         inscripcion.setEstado(EstadoInscripcion.BAJA);
-        return toResponse(inscripcionRepository.save(inscripcion));
+        Inscripcion saved = inscripcionRepository.save(inscripcion);
+        String nombreAlumno = formatNombrePersona(saved.getAlumno().getPersona(), "Alumno");
+        String grupoNombre = saved.getGrupo() != null ? saved.getGrupo().getNombreGrupo() : "Grupo";
+        bitacoraService.registrarEvento(
+                "INSCRIPCIONES",
+                "BAJA DE INSCRIPCIÓN",
+                "ELIMINACION",
+                saved.getId(),
+                nombreAlumno + " en " + grupoNombre,
+                "Inscripción dada de baja",
+                "dio de baja la inscripción de " + nombreAlumno + " en " + grupoNombre,
+                "FOLIO-" + saved.getId(),
+                EstadoInscripcion.BAJA.name(),
+                Map.of("alumno", nombreAlumno, "grupo", grupoNombre, "estado", EstadoInscripcion.BAJA.name())
+        );
+        return toResponse(saved);
     }
 
     @Override @Transactional
     public void eliminarInscripcion(Long id) {
         Inscripcion inscripcion = inscripcionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Inscripción no encontrada con ID: " + id));
+        String nombreAlumno = inscripcion.getAlumno() != null
+                ? formatNombrePersona(inscripcion.getAlumno().getPersona(), "Alumno")
+                : "Alumno";
+        String grupoNombre = inscripcion.getGrupo() != null ? inscripcion.getGrupo().getNombreGrupo() : "Grupo";
         List<Pago> pagos = pagoRepository.findByInscripcion(inscripcion);
         if (!pagos.isEmpty()) {
             pagoRepository.deleteAll(pagos);
@@ -144,6 +188,18 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             asistenciaRepository.deleteAll(asistencias);
         }
         inscripcionRepository.delete(inscripcion);
+        bitacoraService.registrarEvento(
+                "INSCRIPCIONES",
+                "ELIMINACIÓN DE INSCRIPCIÓN",
+                "ELIMINACION",
+                id,
+                nombreAlumno + " en " + grupoNombre,
+                "Registro de inscripción eliminado",
+                "eliminó la inscripción de " + nombreAlumno + " en " + grupoNombre,
+                "FOLIO-" + id,
+                "ELIMINADO",
+                Map.of("alumno", nombreAlumno, "grupo", grupoNombre)
+        );
     }
 
     @Override @Transactional(readOnly = true)
@@ -156,14 +212,30 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         Inscripcion inscripcion = inscripcionRepository.findById(request.getInscripcionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Inscripción no encontrada."));
 
+        OfertaCurso oferta = WorkshopBillingUtils.extractOferta(inscripcion);
+        boolean isVerano = WorkshopBillingUtils.esCursoVerano(inscripcion);
+        boolean cobraInscripcion = WorkshopBillingUtils.cobraInscripcion(oferta);
+
+        if (!isVerano && request.getTipoPago() == TipoPago.INSCRIPCION && !cobraInscripcion) {
+            throw new IllegalArgumentException("Este taller no cobra cuota de inscripción. Registra directamente la mensualidad correspondiente.");
+        }
+
+        if (!isVerano && request.getTipoPago() == TipoPago.MENSUALIDAD && request.getEstado() == EstadoPago.PAGADO) {
+            int maxMensualidades = WorkshopBillingUtils.calcularTotalMensualidades(oferta);
+            long pagadas = pagoRepository.findByInscripcion(inscripcion).stream()
+                    .filter(p -> p.getTipoPago() == TipoPago.MENSUALIDAD && p.getEstado() == EstadoPago.PAGADO)
+                    .count();
+            if (pagadas >= maxMensualidades) {
+                throw new IllegalArgumentException(String.format(
+                        "Este alumno ya cubrió todas las mensualidades contempladas para este taller (%d de %d).",
+                        pagadas, maxMensualidades
+                ));
+            }
+        }
+
         Double monto = request.getMonto();
         if (monto == null || monto <= 0) {
-            monto = switch (request.getTipoPago()) {
-                case INSCRIPCION -> 500.0;
-                case MENSUALIDAD -> 400.0;
-                case RECARGO -> 150.0;
-                case CURSO_VERANO -> request.getMonto() != null ? request.getMonto() : 0.0;
-            };
+            monto = WorkshopBillingUtils.resolveDefaultMonto(request.getTipoPago(), oferta);
         }
 
         LocalDate fechaPago = request.getFechaPago();
@@ -191,6 +263,9 @@ public class EnrollmentServiceImpl implements EnrollmentService {
                 .metodoPago(normalizeBlank(request.getMetodoPago()))
                 .referencia(referencia)
                 .build());
+
+        registrarEventoPago(saved, saved.getEstado() == EstadoPago.PAGADO ? "PAGO LIQUIDADO" : "COBRO REGISTRADO", "CREACION",
+                saved.getEstado() == EstadoPago.PAGADO ? "registró el pago liquidado" : "registró el cobro");
 
         if (saved.getEstado() == EstadoPago.PAGADO) {
             programarConfirmacionPago(saved);
@@ -221,6 +296,11 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             pago.setReferencia(generarSiguienteFolioPago(year));
         }
         Pago saved = pagoRepository.save(pago);
+
+        registrarEventoPago(saved,
+                nuevoEstado == EstadoPago.PAGADO ? "PAGO LIQUIDADO" : "ACTUALIZACIÓN DE PAGO",
+                "PAGO",
+                "cambió el estado del pago de " + estadoAnterior + " a " + nuevoEstado);
 
         if (estadoAnterior != EstadoPago.PAGADO && nuevoEstado == EstadoPago.PAGADO) {
             programarConfirmacionPago(saved);
@@ -269,6 +349,11 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         }
         Pago saved = pagoRepository.save(pago);
 
+        registrarEventoPago(saved,
+                saved.getEstado() == EstadoPago.PAGADO && estadoAnterior != EstadoPago.PAGADO ? "PAGO LIQUIDADO" : "ACTUALIZACIÓN DE PAGO",
+                "PAGO",
+                "actualizó el pago");
+
         if (estadoAnterior != EstadoPago.PAGADO && saved.getEstado() == EstadoPago.PAGADO) {
             programarConfirmacionPago(saved);
         }
@@ -280,7 +365,50 @@ public class EnrollmentServiceImpl implements EnrollmentService {
     public void eliminarPago(Long id) {
         Pago pago = pagoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Pago no encontrado con ID: " + id));
+        registrarEventoPago(pago, "ELIMINACIÓN DE PAGO", "ELIMINACION", "eliminó el pago");
         pagoRepository.delete(pago);
+    }
+
+    private void registrarEventoPago(Pago pago, String accion, String tipoOperacion, String verbo) {
+        String alumnoNombre = (pago.getInscripcion() != null && pago.getInscripcion().getAlumno() != null)
+                ? formatNombrePersona(pago.getInscripcion().getAlumno().getPersona(), "Alumno")
+                : "Alumno";
+        String tipoPago = pago.getTipoPago() != null ? pago.getTipoPago().name() : "PAGO";
+        double monto = pago.getMonto() != null ? pago.getMonto() : 0.0;
+        String montoFmt = String.format(Locale.US, "$%.2f MXN", monto);
+        String folio = pago.getReferencia() != null && !pago.getReferencia().isBlank()
+                ? pago.getReferencia()
+                : "RECIBO-#" + pago.getId();
+        Map<String, Object> detalles = new LinkedHashMap<>();
+        detalles.put("folio", folio);
+        detalles.put("alumno", alumnoNombre);
+        detalles.put("tipoPago", tipoPago);
+        detalles.put("monto", montoFmt);
+        detalles.put("periodo", pago.getPeriodo() != null ? pago.getPeriodo() : "General");
+        detalles.put("metodoPago", pago.getMetodoPago() != null ? pago.getMetodoPago() : "No especificado");
+        detalles.put("estado", pago.getEstado() != null ? pago.getEstado().name() : "PENDIENTE");
+
+        bitacoraService.registrarEvento(
+                "PAGOS",
+                accion,
+                tipoOperacion,
+                pago.getId(),
+                tipoPago + " · " + montoFmt,
+                "Alumno: " + alumnoNombre + " · Periodo: " + (pago.getPeriodo() != null ? pago.getPeriodo() : "General"),
+                verbo + " (" + tipoPago + " " + montoFmt + ", " + folio + ") de " + alumnoNombre,
+                folio,
+                pago.getEstado() != null ? pago.getEstado().name() : "PENDIENTE",
+                detalles
+        );
+    }
+
+    private String formatNombrePersona(Persona p, String fallback) {
+        if (p == null) return fallback;
+        String full = String.format("%s %s %s",
+                p.getNombre() != null ? p.getNombre() : "",
+                p.getApellidoPaterno() != null ? p.getApellidoPaterno() : "",
+                p.getApellidoMaterno() != null ? p.getApellidoMaterno() : "").trim().replaceAll("\\s+", " ");
+        return full.isBlank() ? fallback : full;
     }
 
     private void programarConfirmacionPago(Pago pago) {
@@ -407,15 +535,7 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             grupo = ins.getGrupo().getNombreGrupo();
         }
 
-        Double monto = x.getMonto();
-        if (monto == null) {
-            monto = switch (x.getTipoPago()) {
-                case INSCRIPCION -> 500.0;
-                case MENSUALIDAD -> 400.0;
-                case RECARGO -> 150.0;
-                case CURSO_VERANO -> 0.0;
-            };
-        }
+        Double monto = WorkshopBillingUtils.resolveMonto(x);
 
         return PagoResponse.builder()
                 .id(x.getId())

@@ -6,6 +6,8 @@ import CasaCulturaAPI.feature.alumnos.repository.AlumnoRepository;
 import CasaCulturaAPI.feature.asistencias.repository.AsistenciaRepository;
 import CasaCulturaAPI.feature.auth.repository.RolRepository;
 import CasaCulturaAPI.feature.auth.repository.UsuarioRepository;
+import CasaCulturaAPI.feature.bitacora.dto.BitacoraEventoDto;
+import CasaCulturaAPI.feature.bitacora.service.BitacoraService;
 import CasaCulturaAPI.feature.catalogo.repository.CategoriaEdadRepository;
 import CasaCulturaAPI.feature.catalogo.repository.CursoRepository;
 import CasaCulturaAPI.feature.catalogo.repository.GrupoRepository;
@@ -17,6 +19,7 @@ import CasaCulturaAPI.feature.inscripciones.repository.InscripcionRepository;
 import CasaCulturaAPI.feature.notificaciones.repository.NotificacionLiberadaRepository;
 import CasaCulturaAPI.feature.pagos.repository.PagoRepository;
 import CasaCulturaAPI.shared.entity.*;
+import CasaCulturaAPI.shared.util.WorkshopBillingUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
@@ -28,9 +31,9 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 /**
- * Proveedor de resúmenes por módulo con caché de corto TTL (3 minutos en Spring Cache / Caffeine).
+ * Proveedor de resúmenes de SOLO LECTURA por módulo con caché de corto TTL (3 minutos en Spring Cache / Caffeine).
  * Cada método consulta ÚNICAMENTE las tablas de su módulo específico y devuelve un snapshot compacto e inmutable
- * para que múltiples preguntas consecutivas sobre el mismo módulo no repitan consultas a PostgreSQL.
+ * respetando el aislamiento estricto de rol entre SUPER_ADMIN y SUPERVISOR.
  */
 @Service
 @RequiredArgsConstructor
@@ -49,12 +52,13 @@ public class AiModuleSummaryCacheService {
     private final InscripcionRepository inscripcionRepository;
     private final PagoRepository pagoRepository;
 
-    // Repositorios exclusivos de SUPER_ADMIN
+    // Repositorios/servicios exclusivos de SUPER_ADMIN
     private final DocenteRepository docenteRepository;
     private final AsignacionDocenteRepository asignacionDocenteRepository;
     private final RolRepository rolRepository;
     private final AsistenciaRepository asistenciaRepository;
     private final NotificacionLiberadaRepository notificacionLiberadaRepository;
+    private final BitacoraService bitacoraService;
 
     public record ModuleSnapshot(
             String sectionTitle,
@@ -71,7 +75,7 @@ public class AiModuleSummaryCacheService {
         long activos = alumnos.stream().filter(a -> a.getEstado() != EstadoRegistro.INACTIVO).count();
         long inactivos = alumnos.size() - activos;
 
-        String summary = String.format("Total registrados: %d (Activos: %d, Inactivos: %d)", alumnos.size(), activos, inactivos);
+        String summary = String.format("Total registrados: %d (Activos: %d, Inactivos/Baja: %d)", alumnos.size(), activos, inactivos);
         List<String> lines = alumnos.stream().map(this::formatAlumnoLine).toList();
         return new ModuleSnapshot("### MÓDULO: ALUMNOS", "Alumnos", summary, List.copyOf(lines));
     }
@@ -94,19 +98,43 @@ public class AiModuleSummaryCacheService {
     }
 
     @Transactional(readOnly = true)
-    @Cacheable(cacheNames = AiCacheConfig.AI_MODULE_SUMMARY_CACHE, key = "'talleres'")
-    public ModuleSnapshot getTalleresSnapshot() {
+    @Cacheable(cacheNames = AiCacheConfig.AI_MODULE_SUMMARY_CACHE, key = "'talleres:' + #role.name()")
+    public ModuleSnapshot getTalleresSnapshot(AiUserRole role) {
         List<Curso> cursos = cursoRepository.findAll();
         List<OfertaCurso> ofertas = ofertaCursoRepository.findAll();
         List<Grupo> grupos = grupoRepository.findAll();
         List<CategoriaEdad> categorias = categoriaEdadRepository.findAll();
 
         long gruposActivos = grupos.stream().filter(g -> g.getEstado() != EstadoRegistro.INACTIVO).count();
+        long ofertasConInscripcion = ofertas.stream()
+                .filter(o -> !Boolean.FALSE.equals(o.getCobraInscripcion()))
+                .count();
+        String categoriasResumen = categorias.stream()
+                .map(this::formatCategoriaResumen)
+                .collect(Collectors.joining(", "));
+
         String summary = String.format(
-                "Cursos/Talleres: %d | Ofertas: %d | Grupos: %d (Activos: %d) | Categorías de edad: %d",
-                cursos.size(), ofertas.size(), grupos.size(), gruposActivos, categorias.size()
+                "Cursos/Talleres: %d | Ofertas: %d (Cobran inscripción: %d, Solo mensualidad: %d) | Grupos: %d (Activos: %d) | Categorías de edad (%d): %s",
+                cursos.size(),
+                ofertas.size(),
+                ofertasConInscripcion,
+                ofertas.size() - ofertasConInscripcion,
+                grupos.size(),
+                gruposActivos,
+                categorias.size(),
+                categoriasResumen.isBlank() ? "Ninguna" : categoriasResumen
         );
-        List<String> lines = grupos.stream().map(this::formatGrupoLine).toList();
+
+        // Estrictamente SOLO SUPER_ADMIN puede ver docentes asignados a los grupos (incluyendo 3+ docentes)
+        Map<Long, Set<String>> docentesPorGrupo = Collections.emptyMap();
+        if (role == AiUserRole.SUPER_ADMIN) {
+            docentesPorGrupo = buildDocentesPorGrupoMap(grupos);
+        }
+
+        final Map<Long, Set<String>> teachersByGroup = docentesPorGrupo;
+        List<String> lines = grupos.stream()
+                .map(g -> formatGrupoLine(g, role == AiUserRole.SUPER_ADMIN, teachersByGroup))
+                .toList();
         return new ModuleSnapshot("### MÓDULO: CURSOS, OFERTAS Y GRUPOS (TALLERES)", "Cursos y Talleres", summary, List.copyOf(lines));
     }
 
@@ -180,6 +208,9 @@ public class AiModuleSummaryCacheService {
                 .filter(a -> a.getEstado() != EstadoRegistro.INACTIVO
                         && a.getQrCredentialHash() != null && !a.getQrCredentialHash().isBlank())
                 .count();
+        long alumnosInactivos = alumnos.stream()
+                .filter(a -> a.getEstado() == EstadoRegistro.INACTIVO)
+                .count();
         List<Inscripcion> activas = inscripcionRepository.findAll().stream()
                 .filter(i -> i.getEstado() == EstadoInscripcion.ACTIVA)
                 .toList();
@@ -194,8 +225,8 @@ public class AiModuleSummaryCacheService {
                 }, Collectors.counting()));
 
         String summary = String.format(
-                "Alumnos activos con credencial QR vigente: %d | Inscripciones activas elegibles para diploma: %d",
-                conCredencialQr, activas.size()
+                "Alumnos activos con credencial QR vigente: %d | Alumnos INACTIVO/BAJA (credencial marca INACTIVO y asistencia bloqueada): %d | Inscripciones activas elegibles para diploma: %d",
+                conCredencialQr, alumnosInactivos, activas.size()
         );
         List<String> lines = alumnosPorTaller.entrySet().stream()
                 .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
@@ -212,20 +243,32 @@ public class AiModuleSummaryCacheService {
     public ModuleSnapshot getDocentesSnapshot() {
         List<Docente> docentes = docenteRepository.findAll();
         List<AsignacionDocente> asignaciones = asignacionDocenteRepository.findAll();
+        List<Grupo> grupos = grupoRepository.findAll();
         long activos = docentes.stream().filter(d -> d.getEstado() != EstadoRegistro.INACTIVO).count();
         int sinUsuario = docenteRepository.findDocentesSinUsuarioConPersona(EstadoRegistro.ACTIVO).size();
 
-        Map<Long, List<String>> gruposPorDocente = new HashMap<>();
+        Map<Long, Set<String>> gruposPorDocente = new HashMap<>();
         for (AsignacionDocente a : asignaciones) {
             if (a.getDocente() != null && a.getGrupo() != null) {
-                gruposPorDocente.computeIfAbsent(a.getDocente().getId(), k -> new ArrayList<>())
+                gruposPorDocente.computeIfAbsent(a.getDocente().getId(), k -> new LinkedHashSet<>())
                         .add(a.getGrupo().getNombreGrupo());
             }
         }
+        for (Grupo g : grupos) {
+            if (g.getDocentes() != null) {
+                for (Docente d : g.getDocentes()) {
+                    if (d != null && d.getId() != null) {
+                        gruposPorDocente.computeIfAbsent(d.getId(), k -> new LinkedHashSet<>())
+                                .add(g.getNombreGrupo());
+                    }
+                }
+            }
+        }
 
+        long totalVinculos = gruposPorDocente.values().stream().mapToLong(Set::size).sum();
         String summary = String.format(
-                "Total docentes: %d (Activos: %d, Inactivos: %d) | Sin cuenta de usuario: %d | Asignaciones a grupos: %d",
-                docentes.size(), activos, docentes.size() - activos, sinUsuario, asignaciones.size()
+                "Total docentes: %d (Activos: %d, Inactivos: %d) | Sin cuenta de usuario: %d | Asignaciones a grupos (soporta 3+ por grupo): %d",
+                docentes.size(), activos, docentes.size() - activos, sinUsuario, totalVinculos
         );
         List<String> lines = docentes.stream()
                 .map(d -> formatDocenteLine(d, gruposPorDocente))
@@ -339,31 +382,17 @@ public class AiModuleSummaryCacheService {
     @Transactional(readOnly = true)
     @Cacheable(cacheNames = AiCacheConfig.AI_MODULE_SUMMARY_CACHE, key = "'bitacora'")
     public ModuleSnapshot getBitacoraSnapshot() {
-        List<String> events = new ArrayList<>();
-
-        pagoRepository.findAll().stream()
-                .filter(p -> p.getCreatedAt() != null)
-                .sorted(Comparator.comparing(Pago::getCreatedAt).reversed())
-                .limit(8)
-                .forEach(p -> events.add(String.format("[%s] Pago registrado (%s) - %s - $%.2f MXN (%s)",
-                        p.getCreatedAt().format(DATETIME_FMT),
-                        p.getReferencia() != null ? p.getReferencia() : "ID-" + p.getId(),
-                        p.getTipoPago(),
-                        safeMonto(p),
-                        p.getEstado())));
-
-        usuarioRepository.findAll().stream()
-                .filter(u -> u.getCreatedAt() != null)
-                .sorted(Comparator.comparing(Usuario::getCreatedAt).reversed())
-                .limit(8)
-                .forEach(u -> events.add(String.format("[%s] Cuenta de usuario: %s (Rol: %s, Estado: %s)",
-                        u.getCreatedAt().format(DATETIME_FMT),
-                        u.getNombreUsuario(),
-                        u.getRol() != null ? u.getRol().getNombre() : "N/A",
-                        u.getEstado())));
+        List<BitacoraEventoDto> bitacoraEventos = bitacoraService.listarEventos(null, null, null);
+        List<String> events = bitacoraEventos.stream()
+                .limit(15)
+                .map(this::formatBitacoraEventLine)
+                .toList();
 
         long notificacionesLiberadas = notificacionLiberadaRepository.count();
-        String summary = String.format("Notificaciones administrativas atendidas/liberadas: %d", notificacionesLiberadas);
+        String summary = String.format(
+                "Eventos en bitácora con usuario responsable: %d | Notificaciones administrativas atendidas/liberadas: %d",
+                bitacoraEventos.size(), notificacionesLiberadas
+        );
 
         return new ModuleSnapshot(
                 "### MÓDULO EXCLUSIVO SUPER ADMIN: BITÁCORA DE ACTIVIDAD",
@@ -374,6 +403,62 @@ public class AiModuleSummaryCacheService {
     }
 
     // ==================== FORMATTERS ====================
+
+    private Map<Long, Set<String>> buildDocentesPorGrupoMap(List<Grupo> grupos) {
+        Map<Long, Set<String>> docentesPorGrupo = new HashMap<>();
+        for (Grupo g : grupos) {
+            if (g.getId() != null && g.getDocentes() != null) {
+                for (Docente d : g.getDocentes()) {
+                    if (d != null) {
+                        docentesPorGrupo.computeIfAbsent(g.getId(), k -> new LinkedHashSet<>())
+                                .add(formatNombrePersona(d.getPersona()));
+                    }
+                }
+            }
+        }
+        for (AsignacionDocente a : asignacionDocenteRepository.findAll()) {
+            if (a.getGrupo() != null && a.getGrupo().getId() != null && a.getDocente() != null) {
+                docentesPorGrupo.computeIfAbsent(a.getGrupo().getId(), k -> new LinkedHashSet<>())
+                        .add(formatNombrePersona(a.getDocente().getPersona()));
+            }
+        }
+        return docentesPorGrupo;
+    }
+
+    private String formatCategoriaResumen(CategoriaEdad c) {
+        String nombre = safe(c.getNombre());
+        if (c.getEdadMinima() != null && c.getEdadMaxima() != null) {
+            return String.format("%s (%d-%d años)", nombre, c.getEdadMinima(), c.getEdadMaxima());
+        }
+        if (c.getEdadMinima() != null) {
+            return String.format("%s (%d+ años)", nombre, c.getEdadMinima());
+        }
+        if (c.getEdadMaxima() != null) {
+            return String.format("%s (hasta %d años)", nombre, c.getEdadMaxima());
+        }
+        return nombre;
+    }
+
+    private String formatBitacoraEventLine(BitacoraEventoDto e) {
+        String fecha = e.getCreatedAt() != null ? e.getCreatedAt().format(DATETIME_FMT) : "Sin fecha";
+        String responsable = e.getUsuarioNombre() != null && !e.getUsuarioNombre().isBlank()
+                ? e.getUsuarioNombre()
+                : BitacoraService.SISTEMA_FALLBACK_NOMBRE;
+        String username = e.getUsuarioUsername() != null && !e.getUsuarioUsername().isBlank()
+                ? " (@" + e.getUsuarioUsername() + ")"
+                : "";
+        String rol = e.getUsuarioRolLabel() != null && !e.getUsuarioRolLabel().isBlank()
+                ? " [" + e.getUsuarioRolLabel() + "]"
+                : "";
+        return String.format("[%s] %s | %s: %s | Responsable: %s%s%s",
+                fecha,
+                safe(e.getModuloLabel() != null ? e.getModuloLabel() : e.getModulo()),
+                safe(e.getAccion()),
+                safe(e.getTitulo()),
+                responsable,
+                username,
+                rol);
+    }
 
     private String formatNombrePersona(Persona p) {
         if (p == null) return "Sin nombre";
@@ -390,9 +475,9 @@ public class AiModuleSummaryCacheService {
                 p != null && p.getCorreo() != null && !p.getCorreo().isBlank() ? p.getCorreo() : "Sin correo");
     }
 
-    private String formatDocenteLine(Docente d, Map<Long, List<String>> gruposPorDocente) {
+    private String formatDocenteLine(Docente d, Map<Long, Set<String>> gruposPorDocente) {
         Persona p = d.getPersona();
-        List<String> grupos = gruposPorDocente.getOrDefault(d.getId(), List.of());
+        Set<String> grupos = gruposPorDocente.getOrDefault(d.getId(), Set.of());
         return String.format("%s | %s | Especialidad: %s | Estado: %s | Grupos: %s",
                 d.getCodigo() != null ? d.getCodigo() : String.format("DOC-%03d", d.getId()),
                 formatNombrePersona(p),
@@ -409,13 +494,29 @@ public class AiModuleSummaryCacheService {
                 u.getEstado() != null ? u.getEstado().name() : "ACTIVO");
     }
 
-    private String formatGrupoLine(Grupo g) {
-        String curso = g.getOferta() != null && g.getOferta().getCurso() != null
-                ? g.getOferta().getCurso().getNombre() : "Curso";
-        String tipo = g.getOferta() != null ? safe(g.getOferta().getTipo()) : "";
-        String categoria = g.getCategoria() != null ? safe(g.getCategoria().getNombre()) : "General";
-        return String.format("Grupo: %s | Taller: %s (%s) | Categoría: %s | Estado: %s",
-                safe(g.getNombreGrupo()), curso, tipo, categoria, g.getEstado());
+    private String formatGrupoLine(Grupo g, boolean includeTeachers, Map<Long, Set<String>> docentesPorGrupo) {
+        OfertaCurso oferta = g.getOferta();
+        String curso = oferta != null && oferta.getCurso() != null
+                ? oferta.getCurso().getNombre() : "Curso";
+        String tipo = oferta != null ? safe(oferta.getTipo()) : "";
+        String categoria = g.getCategoria() != null ? formatCategoriaResumen(g.getCategoria()) : "General";
+        boolean cobraInsc = WorkshopBillingUtils.cobraInscripcion(oferta);
+        double costoInsc = WorkshopBillingUtils.costoInscripcion(oferta);
+        double costoMens = WorkshopBillingUtils.costoMensualidad(oferta);
+        String cuotas = cobraInsc
+                ? String.format(Locale.US, "Inscripción: Sí ($%.2f, cubre 1er mes) | Mensualidad: $%.2f", costoInsc, costoMens)
+                : String.format(Locale.US, "Inscripción: No | Mensualidad: $%.2f", costoMens);
+
+        if (includeTeachers) {
+            Set<String> teachers = docentesPorGrupo.getOrDefault(g.getId(), Set.of());
+            String docentesText = teachers.isEmpty()
+                    ? "Sin asignar"
+                    : teachers.size() + " (" + String.join(", ", teachers) + ")";
+            return String.format("Grupo: %s | Taller: %s (%s) | Categoría: %s | %s | Docentes: %s | Estado: %s",
+                    safe(g.getNombreGrupo()), curso, tipo, categoria, cuotas, docentesText, g.getEstado());
+        }
+        return String.format("Grupo: %s | Taller: %s (%s) | Categoría: %s | %s | Estado: %s",
+                safe(g.getNombreGrupo()), curso, tipo, categoria, cuotas, g.getEstado());
     }
 
     private String formatHorarioLine(Horario h) {
@@ -464,14 +565,7 @@ public class AiModuleSummaryCacheService {
     }
 
     private double safeMonto(Pago p) {
-        if (p.getMonto() != null) return p.getMonto();
-        if (p.getTipoPago() == null) return 0.0;
-        return switch (p.getTipoPago()) {
-            case INSCRIPCION -> 500.0;
-            case MENSUALIDAD -> 400.0;
-            case RECARGO -> 150.0;
-            case CURSO_VERANO -> 0.0;
-        };
+        return CasaCulturaAPI.shared.util.WorkshopBillingUtils.resolveMonto(p);
     }
 
     private String formatDaySpanish(DayOfWeek day) {

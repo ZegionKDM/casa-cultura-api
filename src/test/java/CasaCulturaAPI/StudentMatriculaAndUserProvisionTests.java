@@ -154,14 +154,163 @@ class StudentMatriculaAndUserProvisionTests {
         assertTrue(alumnoRepository.existsByMatriculaIgnoreCase(adminNext));
     }
 
+    @Test
+    void supervisorCreaAccesoAlumnoConLoginYBitacoraYBloqueaRolesAdministrativosYDocentes() throws Exception {
+        String suffix = String.valueOf(System.nanoTime());
+        String adminUsername = "adm_sup_usr_" + suffix;
+        String supervisorUsername = "sup_usr_" + suffix;
+        String adminToken = crearUsuarioYObtenerTokenConNombre(adminUsername, "SUPER_ADMIN");
+        String supervisorToken = crearUsuarioYObtenerTokenConNombre(supervisorUsername, "SUPERVISOR");
+
+        // 1. Supervisor registra un alumno sin cuenta de usuario
+        String matricula = "ALU-2026-SUP" + suffix.substring(Math.max(0, suffix.length() - 5));
+        MvcResult createAlumnoRes = mockMvc.perform(post("/api/v1/alumnos")
+                        .header("Authorization", "Bearer " + supervisorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "nombre", "Diego",
+                                "apellidoPaterno", "Ramirez",
+                                "apellidoMaterno", "Solis",
+                                "matricula", matricula,
+                                "fechaNacimiento", "2011-08-20",
+                                "telefono", "9537778899",
+                                "direccion", "Centro Tlaxiaco",
+                                "correo", "diego." + suffix + "@example.com"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        long alumnoId = objectMapper.readTree(createAlumnoRes.getResponse().getContentAsString())
+                .path("data").path("alumno").path("id").asLong();
+
+        // 2. Supervisor crea cuenta de acceso para el alumno (NO debe devolver 403)
+        String studentPass = "Estudiante2026!";
+        mockMvc.perform(post("/api/v1/alumnos/" + alumnoId + "/usuario")
+                        .header("Authorization", "Bearer " + supervisorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "nombreUsuario", matricula,
+                                "password", studentPass
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.rol").value("ALUMNO"))
+                .andExpect(jsonPath("$.data.nombreUsuario").value(matricula));
+
+        // 3. El alumno recién creado puede iniciar sesión con sus credenciales generadas
+        MvcResult studentLoginRes = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "nombreUsuario", matricula,
+                                "password", studentPass
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.token").isNotEmpty())
+                .andReturn();
+
+        String studentToken = objectMapper.readTree(studentLoginRes.getResponse().getContentAsString())
+                .path("data").path("token").asText();
+
+        mockMvc.perform(get("/api/v1/auth/me")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nombreUsuario").value(matricula))
+                .andExpect(jsonPath("$.data.rol").value("ALUMNO"));
+
+        // 4. La Bitácora de Actividad registra el alta con el Supervisor como responsable
+        MvcResult bitacoraRes = mockMvc.perform(get("/api/v1/bitacora")
+                        .param("modulo", "SEGURIDAD")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        JsonNode eventos = objectMapper.readTree(bitacoraRes.getResponse().getContentAsString()).path("data");
+        boolean foundSupervisorAudit = false;
+        for (JsonNode ev : eventos) {
+            if ("ALTA DE USUARIO".equalsIgnoreCase(ev.path("accion").asText())
+                    && ev.path("titulo").asText().contains(matricula)
+                    && supervisorUsername.equalsIgnoreCase(ev.path("usuarioUsername").asText())
+                    && "SUPERVISOR".equalsIgnoreCase(ev.path("usuarioRol").asText())) {
+                foundSupervisorAudit = true;
+                break;
+            }
+        }
+        assertTrue(foundSupervisorAudit, "La bitácora debe registrar al Supervisor como responsable del alta del usuario alumno.");
+
+        // 5. Intentar crear nuevamente cuenta para el mismo alumno falla con 400 claro
+        mockMvc.perform(post("/api/v1/alumnos/" + alumnoId + "/usuario")
+                        .header("Authorization", "Bearer " + supervisorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "nombreUsuario", matricula,
+                                "password", studentPass
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        // 6. Supervisor NO puede crear cuentas SUPER_ADMIN, ADMIN, SUPERVISOR ni DOCENTE (403 Forbidden)
+        for (String forbiddenRoleName : java.util.List.of("SUPER_ADMIN", "ADMIN", "SUPERVISOR", "DOCENTE")) {
+            Rol forbiddenRole = rolRepository.findByNombre(forbiddenRoleName)
+                    .orElseGet(() -> rolRepository.save(Rol.builder()
+                            .nombre(forbiddenRoleName)
+                            .descripcion("Rol " + forbiddenRoleName)
+                            .build()));
+
+            mockMvc.perform(post("/api/v1/auth/usuarios")
+                            .header("Authorization", "Bearer " + supervisorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "nombre", "Bloqueado",
+                                    "apellidoPaterno", forbiddenRoleName,
+                                    "rolId", forbiddenRole.getId(),
+                                    "nombreUsuario", "forb_" + forbiddenRoleName.toLowerCase() + "_" + suffix,
+                                    "password", "Password123!"
+                            ))))
+                    .andExpect(status().isForbidden());
+        }
+
+        // 7. Supervisor NO puede crear cuenta de usuario para un Docente vía /api/v1/docentes/{id}/usuario (403)
+        MvcResult createDocenteRes = mockMvc.perform(post("/api/v1/docentes")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "nombre", "Elena",
+                                "apellidoPaterno", "Mora",
+                                "apellidoMaterno", "Paz",
+                                "especialidad", "Música",
+                                "codigo", "DOC-SUP-" + suffix.substring(Math.max(0, suffix.length() - 4)),
+                                "telefono", "9532223344",
+                                "direccion", "Calle Independencia 123, Tlaxiaco",
+                                "correo", "elena." + suffix + "@example.com"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        long docenteId = objectMapper.readTree(createDocenteRes.getResponse().getContentAsString())
+                .path("data").path("id").asLong();
+
+        mockMvc.perform(post("/api/v1/docentes/" + docenteId + "/usuario")
+                        .header("Authorization", "Bearer " + supervisorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "nombreUsuario", "doc.elena." + suffix,
+                                "password", "Docente123!"
+                        ))))
+                .andExpect(status().isForbidden());
+    }
+
     private String crearUsuarioYObtenerToken(String roleName) throws Exception {
+        String unique = roleName.toLowerCase() + "_mat_" + System.nanoTime();
+        return crearUsuarioYObtenerTokenConNombre(unique, roleName);
+    }
+
+    private String crearUsuarioYObtenerTokenConNombre(String unique, String roleName) throws Exception {
         Rol rol = rolRepository.findByNombre(roleName)
                 .orElseGet(() -> rolRepository.save(Rol.builder()
                         .nombre(roleName)
                         .descripcion("Rol test " + roleName)
                         .build()));
 
-        String unique = roleName.toLowerCase() + "_mat_" + System.nanoTime();
         Persona persona = personaRepository.save(Persona.builder()
                 .nombre("Test")
                 .apellidoPaterno(roleName)

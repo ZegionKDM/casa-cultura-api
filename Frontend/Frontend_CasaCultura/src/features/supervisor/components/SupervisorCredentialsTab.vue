@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import {
   ShieldCheck,
   Layers,
@@ -16,6 +16,7 @@ import {
 } from 'lucide-vue-next'
 import BatchCredentialsPrintModal from './BatchCredentialsPrintModal.vue'
 import StudentCredentialModal from '../../alumnos/components/StudentCredentialModal.vue'
+import { resolveMediaUrl } from '../../../utils/mediaUrl.js'
 
 const props = defineProps({
   alumnos: {
@@ -36,6 +37,22 @@ const batchInitialSelectedIds = ref(null)
 const showSingleModal = ref(false)
 const selectedCredential = ref(null)
 const showGuide = ref(false)
+
+watch(
+  () => props.alumnos,
+  (list) => {
+    if (!showSingleModal.value || !selectedCredential.value?.id || !Array.isArray(list)) return
+    const fresh = list.find((a) => Number(a.id) === Number(selectedCredential.value.id))
+    if (!fresh) return
+    selectedCredential.value = {
+      ...selectedCredential.value,
+      ...fresh,
+      nombreCompleto: `${fresh.nombre} ${fresh.apellidoPaterno || ''} ${fresh.apellidoMaterno || ''}`.trim(),
+      qrCredential: fresh.qrCredential || fresh.matricula || `ALU-${fresh.id}`,
+      vigencia: selectedCredential.value.vigencia || calculateVigencia()
+    }
+  }
+)
 
 const filteredAlumnos = computed(() => {
   const q = search.value.trim().toLowerCase()
@@ -212,8 +229,8 @@ function openSingleCredential(alumno) {
                 <div class="user-cell">
                   <div class="avatar">
                     <img
-                      v-if="alumno.fotoUrl"
-                      :src="alumno.fotoUrl"
+                      v-if="resolveMediaUrl(alumno.fotoUrl)"
+                      :src="resolveMediaUrl(alumno.fotoUrl)"
                       alt="Foto"
                       class="avatar-img-table"
                     />
@@ -242,7 +259,12 @@ function openSingleCredential(alumno) {
               </td>
 
               <td>
-                <span class="status-badge active">ACTIVO</span>
+                <span
+                  class="status-badge"
+                  :class="['INACTIVO', 'BAJA'].includes(alumno.estado) ? 'inactive' : 'active'"
+                >
+                  {{ ['INACTIVO', 'BAJA'].includes(alumno.estado) ? 'INACTIVO / BAJA' : 'ACTIVO' }}
+                </span>
               </td>
 
               <td style="text-align: right;">
@@ -583,6 +605,12 @@ function openSingleCredential(alumno) {
   border-radius: 999px;
   background: #dcfce7;
   color: #166534;
+}
+
+.status-badge.inactive {
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
 }
 
 .row-actions-group {

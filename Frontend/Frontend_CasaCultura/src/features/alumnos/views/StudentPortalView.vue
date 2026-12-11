@@ -4,6 +4,7 @@ import DashboardLayout from '../../../components/DashboardLayout.vue'
 import UserConfigSettings from '../../../components/common/UserConfigSettings.vue'
 import { clearStoredSession } from '../../../services/apiService'
 import { getStudentDashboard } from '../../../services/studentService'
+import { resolveMediaUrl } from '../../../utils/mediaUrl.js'
 import { useRouter } from 'vue-router'
 import QRCode from 'qrcode'
 import {
@@ -65,6 +66,7 @@ const studentFullName = computed(() => {
 })
 
 const studentMatricula = computed(() => student.value.matricula || 'ALU-2026')
+const isStudentInactive = computed(() => ['INACTIVO', 'BAJA'].includes(student.value.estado))
 
 const activeTitle = computed(() => navItems.find((item) => item.id === activeView.value)?.label || 'Dashboard')
 
@@ -229,7 +231,7 @@ const currentDateFormatted = computed(() => {
                 <strong>Matrícula:</strong> {{ studentMatricula }}
               </span>
               <span class="meta-tag">
-                Estudiante Activo
+                {{ isStudentInactive ? 'Alumno Inactivo / Baja' : 'Estudiante Activo' }}
               </span>
               <span class="meta-tag date-tag">
                 {{ currentDateFormatted }}
@@ -237,8 +239,8 @@ const currentDateFormatted = computed(() => {
             </div>
           </div>
           <div class="banner-visual">
-            <div v-if="student.fotoUrl" class="student-banner-photo">
-              <img :src="student.fotoUrl" alt="Foto de perfil" class="banner-avatar-img" />
+            <div v-if="resolveMediaUrl(student.fotoUrl)" class="student-banner-photo">
+              <img :src="resolveMediaUrl(student.fotoUrl)" alt="Foto de perfil" class="banner-avatar-img" />
             </div>
             <div v-else class="visual-badge">
               <Award :size="46" class="award-icon" />
@@ -793,8 +795,8 @@ const currentDateFormatted = computed(() => {
             <!-- Fotografía oficial o placeholder -->
             <div class="cred-photo-box">
               <img
-                v-if="student.fotoUrl"
-                :src="student.fotoUrl"
+                v-if="resolveMediaUrl(student.fotoUrl)"
+                :src="resolveMediaUrl(student.fotoUrl)"
                 alt="Fotografía oficial"
                 class="cred-photo-img"
               />
@@ -823,7 +825,13 @@ const currentDateFormatted = computed(() => {
               <p><strong>Matrícula:</strong> {{ studentMatricula }}</p>
               <p><strong>Vigencia:</strong> {{ selectedVigencia }}</p>
               <p v-if="student.correo"><strong>Correo:</strong> {{ student.correo }}</p>
-              <span class="cred-badge">ESTUDIANTE ACTIVO</span>
+              <span
+                class="cred-badge"
+                :class="{ inactive: isStudentInactive }"
+                :style="isStudentInactive ? { background: '#fee2e2', color: '#b91c1c', border: '1px solid #fca5a5' } : {}"
+              >
+                {{ isStudentInactive ? 'INACTIVO / BAJA' : 'ESTUDIANTE ACTIVO' }}
+              </span>
             </div>
           </div>
         </div>

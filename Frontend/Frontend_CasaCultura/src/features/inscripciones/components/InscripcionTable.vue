@@ -5,8 +5,10 @@ import {
   Trash2,
   UserMinus,
   BookOpen,
-  Users
+  Users,
+  Eye
 } from 'lucide-vue-next'
+import { resolveMediaUrl } from '../../../utils/mediaUrl.js'
 
 const props = defineProps({
   inscripciones: {
@@ -15,7 +17,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['deactivate', 'delete'])
+const emit = defineEmits(['deactivate', 'delete', 'view-group'])
 
 const activeActionMenu = ref(null)
 
@@ -47,7 +49,7 @@ function toggleActionMenu(id) {
               <div class="avatar">
                 <img
                   v-if="item.fotoUrl"
-                  :src="item.fotoUrl"
+                  :src="resolveMediaUrl(item.fotoUrl)"
                   alt="Foto del alumno"
                   class="avatar-img-table"
                 />
@@ -77,6 +79,16 @@ function toggleActionMenu(id) {
                   <Users :size="12" />
                   {{ item.grupo || 'Grupo' }}
                 </span>
+                <button
+                  v-if="item.grupoId"
+                  type="button"
+                  class="pill-badge view-group-pill"
+                  title="Ver detalle del grupo, docentes a cargo y alumnos inscritos"
+                  @click="emit('view-group', item)"
+                >
+                  <Eye :size="12" />
+                  Ver Grupo
+                </button>
               </div>
             </div>
           </td>
@@ -108,6 +120,15 @@ function toggleActionMenu(id) {
               v-if="activeActionMenu === item.id"
               class="row-menu"
             >
+              <button
+                v-if="item.grupoId"
+                type="button"
+                class="action-opt-item"
+                @click="emit('view-group', item); activeActionMenu = null"
+              >
+                <Eye :size="15" /> Ver Grupo
+              </button>
+
               <!-- Option: Dar de baja (Only available if status is ACTIVA) -->
               <button
                 v-if="item.estado === 'ACTIVA' || !item.estado"
@@ -205,6 +226,32 @@ function toggleActionMenu(id) {
   background: #f1f5f9;
   color: #475569;
   border: 1px solid #e2e8f0;
+}
+
+.pill-badge.view-group-pill {
+  background: rgba(155, 34, 66, 0.09);
+  color: var(--accent-primary, #9b2242);
+  border: 1px solid rgba(155, 34, 66, 0.28);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pill-badge.view-group-pill:hover {
+  background: var(--accent-primary, #9b2242);
+  color: #ffffff;
+  border-color: var(--accent-primary, #9b2242);
+}
+
+:global([data-theme="dark"]) .pill-badge.view-group-pill {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.35);
+}
+
+:global([data-theme="dark"]) .pill-badge.view-group-pill:hover {
+  background: #e11d48;
+  color: #ffffff;
+  border-color: #e11d48;
 }
 
 .action-opt-item {

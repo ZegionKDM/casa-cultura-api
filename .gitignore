@@ -4,14 +4,40 @@ target/
 !**/src/main/**/target/
 !**/src/test/**/target/
 
-### Environment Variables, Agent Memory & Local Artifacts ###
+### Environment Variables, Agent Memory, Production Data & Local Backups ###
 .agents/
 .env
 .env.*
 !.env.example
 uploads/
+backups/
 scratch/
 *.zip
+*.tar
+*.tar.gz
+*.gz
+*.7z
+*.rar
+*.sql
+!src/main/resources/db/changelog/*.sql
+!src/main/resources/db/changelog/**/*.sql
+
+### Frontend / Node / Build Artifacts ###
+node_modules/
+dist/
+coverage/
+.vite/
+.cache/
+
+### Temporary & OS Files ###
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
 
 ### STS ###
 .apt_generated
@@ -23,6 +49,7 @@ scratch/
 .sts4-cache
 
 ### IntelliJ IDEA ###
+.idea/
 .idea
 *.iws
 *.iml
@@ -40,3 +67,4 @@ build/
 
 ### VS Code ###
 .vscode/
+

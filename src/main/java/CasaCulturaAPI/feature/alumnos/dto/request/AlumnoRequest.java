@@ -35,6 +35,9 @@ public class AlumnoRequest {
     @Size(max = 160, message = "El correo no debe superar 160 caracteres")
     private String correo;
 
+    @Size(max = 18, message = "La CURP no debe superar 18 caracteres")
+    private String curp;
+
     @Size(max = 500, message = "La URL de la foto no debe superar 500 caracteres")
     private String fotoUrl;
 

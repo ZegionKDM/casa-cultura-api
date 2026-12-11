@@ -20,6 +20,7 @@ import DocenteAssignModal from '../components/DocenteAssignModal.vue'
 import DocenteUserModal from '../components/DocenteUserModal.vue'
 import CameraCaptureModal from '../../../components/common/CameraCaptureModal.vue'
 import { formatTeacherUsername } from '../../../utils/matriculaGenerator.js'
+import { extractMediaUrl } from '../../../utils/mediaUrl.js'
 import {
   createTeacher,
   updateTeacher,
@@ -221,29 +222,29 @@ async function handleAssignTeacher(payload) {
 
 async function handleDeactivateTeacher(id) {
   const confirmed = await confirmAction({
-    title: 'Baja de Docente',
-    message: '¿Estás seguro de dar de baja a este docente?',
+    title: 'Dar de Baja a Docente',
+    message: 'El docente pasará a estado INACTIVO y seguirá apareciendo en la tabla para poder reactivarlo después. ¿Deseas continuar?',
     confirmText: 'Dar de baja',
     cancelText: 'Cancelar',
-    variant: 'danger'
+    variant: 'warning'
   })
   if (!confirmed) return
   try {
     await deactivateTeacher(id)
-    showToast('Docente dado de baja exitosamente.')
+    showToast('Docente dado de baja (INACTIVO). Puedes reactivarlo en cualquier momento.')
     await loadAllData(true)
   } catch (err) {
-    showToast(err.message || 'Error al desactivar el docente', 'error')
+    showToast(err.message || 'Error al dar de baja al docente', 'error')
   }
 }
 
 async function handleActivateTeacher(id) {
   try {
     await activateTeacher(id)
-    showToast('Docente reactivado exitosamente.')
+    showToast('Docente activado exitosamente.')
     await loadAllData(true)
   } catch (err) {
-    showToast(err.message || 'Error al reactivar el docente', 'error')
+    showToast(err.message || 'Error al activar el docente', 'error')
   }
 }
 
@@ -266,6 +267,23 @@ async function handleDeleteTeacher(docente) {
   } catch (err) {
     showToast(err.message || 'Error al eliminar el docente', 'error')
   }
+}
+
+function onTeacherPhotoSaved(payload) {
+  const normalizedUrl = extractMediaUrl(payload)
+  if (!normalizedUrl) return
+  capturedPhotoUrl.value = normalizedUrl
+  editingData.value = { ...(editingData.value || {}), fotoUrl: normalizedUrl }
+  showCameraModal.value = false
+  showToast('Fotografía capturada y asignada al docente.', 'success')
+}
+
+function onTeacherPhotoUploaded(uploadedUrl) {
+  const normalizedUrl = extractMediaUrl(uploadedUrl)
+  if (!normalizedUrl) return
+  capturedPhotoUrl.value = normalizedUrl
+  editingData.value = { ...(editingData.value || {}), fotoUrl: normalizedUrl }
+  showToast('Fotografía subida y asignada al docente.', 'success')
 }
 
 function handleExport() {
@@ -381,6 +399,7 @@ function handleExport() {
       @close="showFormModal = false"
       @save="handleSaveTeacher"
       @open-camera="showCameraModal = true"
+      @photo-uploaded="onTeacherPhotoUploaded"
       @clear-photo="capturedPhotoUrl = ''; editingData.fotoUrl = ''"
     />
 
@@ -421,8 +440,7 @@ function handleExport() {
       entity-type="docente"
       title="Tomar Foto del Docente"
       @close="showCameraModal = false"
-      @photo-saved="(e) => { capturedPhotoUrl = e.url; editingData = { ...(editingData || {}), fotoUrl: e.url }; showToast('Foto guardada', 'success') }"
-      @saved="(e) => { capturedPhotoUrl = e.url; editingData = { ...(editingData || {}), fotoUrl: e.url }; showToast('Foto guardada', 'success') }"
+      @photo-saved="onTeacherPhotoSaved"
     />
   </div>
 </template>

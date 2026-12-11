@@ -12,12 +12,17 @@ import CasaCulturaAPI.shared.repository.*;
 import CasaCulturaAPI.feature.alumnos.repository.*;
 import CasaCulturaAPI.feature.asistencias.repository.*;
 import CasaCulturaAPI.feature.auth.repository.*;
+import CasaCulturaAPI.feature.bitacora.service.BitacoraService;
 import CasaCulturaAPI.feature.catalogo.repository.*;
 import CasaCulturaAPI.feature.docentes.repository.*;
 import CasaCulturaAPI.feature.inscripciones.repository.*;
 import CasaCulturaAPI.feature.pagos.repository.*;
 import CasaCulturaAPI.util.CredentialHash;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +44,7 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
     private final DocenteRepository docenteRepository;
     private final AlumnoRepository alumnoRepository;
     private final PasswordEncoder passwordEncoder;
+    private final BitacoraService bitacoraService;
 
     @Override
     @Transactional
@@ -49,6 +55,9 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
         }
         Rol rol = rolRepository.findById(request.getRolId())
                 .orElseThrow(() -> new ResourceNotFoundException("Rol no encontrado."));
+        if (isCurrentUserSupervisorOnly() && !"ALUMNO".equalsIgnoreCase(rol.getNombre())) {
+            throw new AccessDeniedException("Como Supervisor solo puedes crear cuentas de acceso con rol ALUMNO.");
+        }
 
         Persona persona;
         if (request.getPersonaId() != null) {
@@ -130,6 +139,20 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
                 .passwordHash(passwordEncoder.encode(request.getPassword()))
                 .debeCambiarPassword(mustChange)
                 .build());
+
+        bitacoraService.registrarEvento(
+                "SEGURIDAD",
+                "ALTA DE USUARIO",
+                "CREACION",
+                usuario.getId(),
+                "Usuario: @" + usuario.getNombreUsuario(),
+                "Rol: " + rol.getNombre() + " · Acceso creado",
+                "creó la cuenta de usuario @" + usuario.getNombreUsuario() + " con rol " + rol.getNombre(),
+                "USR-#" + usuario.getId(),
+                usuario.getEstado().name(),
+                Map.of("nombreUsuario", usuario.getNombreUsuario(), "rol", rol.getNombre(), "estado", usuario.getEstado().name())
+        );
+
         return toResponse(usuario);
     }
 
@@ -138,17 +161,33 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
     public UsuarioResponse actualizar(Long id, UsuarioUpdateRequest request) {
         Usuario usuario = usuarioRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + id));
+        validarPermisoSobreUsuario(usuario, "actualizar");
 
         if (request.getRolId() != null && !request.getRolId().equals(usuario.getRol().getId())) {
             Rol nuevoRol = rolRepository.findById(request.getRolId())
                     .orElseThrow(() -> new ResourceNotFoundException("Rol no encontrado con ID: " + request.getRolId()));
+            if (isCurrentUserSupervisorOnly() && !"ALUMNO".equalsIgnoreCase(nuevoRol.getNombre())) {
+                throw new AccessDeniedException("Como Supervisor solo puedes asignar el rol ALUMNO.");
+            }
+            if ("SUPER_ADMIN".equalsIgnoreCase(usuario.getRol().getNombre())
+                    && !"SUPER_ADMIN".equalsIgnoreCase(nuevoRol.getNombre())) {
+                validarNoAutoNiUltimoSuperAdmin(usuario, "cambiar el rol de");
+            }
             usuario.setRol(nuevoRol);
         }
 
         if (request.getEstado() != null && !request.getEstado().isBlank()) {
             try {
-                usuario.setEstado(EstadoRegistro.valueOf(request.getEstado().trim().toUpperCase()));
-            } catch (IllegalArgumentException ignored) {}
+                EstadoRegistro nuevoEstado = EstadoRegistro.valueOf(request.getEstado().trim().toUpperCase());
+                if (nuevoEstado != EstadoRegistro.ACTIVO && usuario.getEstado() == EstadoRegistro.ACTIVO) {
+                    validarNoAutoNiUltimoSuperAdmin(usuario, "dar de baja");
+                }
+                usuario.setEstado(nuevoEstado);
+            } catch (IllegalArgumentException ex) {
+                if (ex.getMessage() != null && (ex.getMessage().contains("propia cuenta") || ex.getMessage().contains("último Super Administrador"))) {
+                    throw ex;
+                }
+            }
         }
 
         if (request.getPassword() != null && !request.getPassword().isBlank()) {
@@ -200,6 +239,18 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
         }
 
         usuario = usuarioRepository.save(usuario);
+        bitacoraService.registrarEvento(
+                "SEGURIDAD",
+                "ACTUALIZACIÓN DE USUARIO",
+                "ACTUALIZACION",
+                usuario.getId(),
+                "Usuario: @" + usuario.getNombreUsuario(),
+                "Rol: " + (usuario.getRol() != null ? usuario.getRol().getNombre() : "N/A") + " · Cuenta actualizada",
+                "actualizó la cuenta de usuario @" + usuario.getNombreUsuario(),
+                "USR-#" + usuario.getId(),
+                usuario.getEstado().name(),
+                Map.of("nombreUsuario", usuario.getNombreUsuario(), "estado", usuario.getEstado().name())
+        );
         return toResponse(usuario);
     }
 
@@ -221,8 +272,128 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
     public void desactivar(Long id) {
         Usuario usuario = usuarioRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado."));
+        validarPermisoSobreUsuario(usuario, "dar de baja");
+        validarNoAutoNiUltimoSuperAdmin(usuario, "dar de baja");
         usuario.setEstado(EstadoRegistro.INACTIVO);
         usuarioRepository.save(usuario);
+        bitacoraService.registrarEvento(
+                "SEGURIDAD",
+                "BAJA DE USUARIO",
+                "ELIMINACION",
+                usuario.getId(),
+                "Usuario: @" + usuario.getNombreUsuario(),
+                "Cuenta desactivada · Estado INACTIVO",
+                "dio de baja la cuenta de usuario @" + usuario.getNombreUsuario(),
+                "USR-#" + usuario.getId(),
+                EstadoRegistro.INACTIVO.name(),
+                Map.of("nombreUsuario", usuario.getNombreUsuario(), "estado", EstadoRegistro.INACTIVO.name())
+        );
+    }
+
+    @Override
+    @Transactional
+    public void activar(Long id) {
+        Usuario usuario = usuarioRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado."));
+        validarPermisoSobreUsuario(usuario, "activar");
+        usuario.setEstado(EstadoRegistro.ACTIVO);
+        usuarioRepository.save(usuario);
+        bitacoraService.registrarEvento(
+                "SEGURIDAD",
+                "REACTIVACIÓN DE USUARIO",
+                "ACTUALIZACION",
+                usuario.getId(),
+                "Usuario: @" + usuario.getNombreUsuario(),
+                "Cuenta reactivada · Estado ACTIVO",
+                "reactivó la cuenta de usuario @" + usuario.getNombreUsuario(),
+                "USR-#" + usuario.getId(),
+                EstadoRegistro.ACTIVO.name(),
+                Map.of("nombreUsuario", usuario.getNombreUsuario(), "estado", EstadoRegistro.ACTIVO.name())
+        );
+    }
+
+    @Override
+    @Transactional
+    public void eliminar(Long id) {
+        Usuario usuario = usuarioRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado."));
+        validarPermisoSobreUsuario(usuario, "eliminar");
+        validarNoAutoNiUltimoSuperAdmin(usuario, "eliminar");
+
+        Persona persona = usuario.getPersona();
+        String username = usuario.getNombreUsuario();
+        String rolNombre = usuario.getRol() != null ? usuario.getRol().getNombre() : "N/A";
+
+        usuarioRepository.delete(usuario);
+
+        if (persona != null
+                && alumnoRepository.findByPersonaId(persona.getId()).isEmpty()
+                && docenteRepository.findByPersonaId(persona.getId()).isEmpty()) {
+            personaRepository.delete(persona);
+        }
+
+        bitacoraService.registrarEvento(
+                "SEGURIDAD",
+                "ELIMINACIÓN DE USUARIO",
+                "ELIMINACION",
+                id,
+                "Usuario: @" + username,
+                "Rol: " + rolNombre + " · Cuenta eliminada definitivamente",
+                "eliminó permanentemente la cuenta de usuario @" + username,
+                "USR-#" + id,
+                "ELIMINADO",
+                Map.of("nombreUsuario", username, "rol", rolNombre)
+        );
+    }
+
+    private String getCurrentUsername() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return null;
+        }
+        return auth.getName();
+    }
+
+    private boolean isCurrentUserSupervisorOnly() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || auth.getAuthorities() == null) {
+            return false;
+        }
+        boolean isSupervisor = false;
+        boolean isAdmin = false;
+        for (GrantedAuthority authority : auth.getAuthorities()) {
+            String role = authority.getAuthority();
+            if ("ROLE_SUPERVISOR".equalsIgnoreCase(role)) {
+                isSupervisor = true;
+            } else if ("ROLE_SUPER_ADMIN".equalsIgnoreCase(role) || "ROLE_ADMIN".equalsIgnoreCase(role)) {
+                isAdmin = true;
+            }
+        }
+        return isSupervisor && !isAdmin;
+    }
+
+    private void validarPermisoSobreUsuario(Usuario target, String accion) {
+        if (isCurrentUserSupervisorOnly()) {
+            String targetRol = target.getRol() != null ? target.getRol().getNombre() : "";
+            if (!"ALUMNO".equalsIgnoreCase(targetRol)) {
+                throw new AccessDeniedException("Como Supervisor solo puedes " + accion + " cuentas con rol ALUMNO.");
+            }
+        }
+    }
+
+    private void validarNoAutoNiUltimoSuperAdmin(Usuario target, String accion) {
+        String currentUsername = getCurrentUsername();
+        if (currentUsername != null && currentUsername.equalsIgnoreCase(target.getNombreUsuario())) {
+            throw new IllegalArgumentException("No puedes " + accion + " tu propia cuenta en sesión.");
+        }
+        if (target.getRol() != null
+                && "SUPER_ADMIN".equalsIgnoreCase(target.getRol().getNombre())
+                && target.getEstado() == EstadoRegistro.ACTIVO) {
+            long activos = usuarioRepository.countByRolNombreIgnoreCaseAndEstado("SUPER_ADMIN", EstadoRegistro.ACTIVO);
+            if (activos <= 1) {
+                throw new IllegalArgumentException("No se puede " + accion + " al último Super Administrador activo del sistema.");
+            }
+        }
     }
 
     @Override
@@ -242,6 +413,18 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
         usuario.setPasswordHash(passwordEncoder.encode(request.getPasswordNueva()));
         usuario.setDebeCambiarPassword(false);
         usuarioRepository.save(usuario);
+        bitacoraService.registrarEvento(
+                "SEGURIDAD",
+                "CAMBIO DE CONTRASEÑA",
+                "SEGURIDAD",
+                usuario.getId(),
+                "Usuario: @" + usuario.getNombreUsuario(),
+                "Contraseña actualizada por el titular",
+                "actualizó la contraseña de la cuenta @" + usuario.getNombreUsuario(),
+                "USR-#" + usuario.getId(),
+                usuario.getEstado().name(),
+                Map.of("nombreUsuario", usuario.getNombreUsuario())
+        );
     }
 
     @Override
@@ -249,9 +432,22 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
     public void resetPassword(Long id, PasswordResetRequest request) {
         Usuario usuario = usuarioRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado."));
+        validarPermisoSobreUsuario(usuario, "restablecer la contraseña de");
         usuario.setPasswordHash(passwordEncoder.encode(request.getPasswordNueva()));
         usuario.setDebeCambiarPassword(true);
         usuarioRepository.save(usuario);
+        bitacoraService.registrarEvento(
+                "SEGURIDAD",
+                "RESTABLECIMIENTO DE CONTRASEÑA",
+                "SEGURIDAD",
+                usuario.getId(),
+                "Usuario: @" + usuario.getNombreUsuario(),
+                "Contraseña temporal asignada",
+                "restableció la contraseña de @" + usuario.getNombreUsuario(),
+                "USR-#" + usuario.getId(),
+                usuario.getEstado().name(),
+                Map.of("nombreUsuario", usuario.getNombreUsuario(), "debeCambiarPassword", true)
+        );
     }
 
     @Override
@@ -260,7 +456,8 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
         Alumno alumno = alumnoRepository.findById(alumnoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Alumno no encontrado con ID: " + alumnoId));
 
-        if (usuarioRepository.findByPersonaId(alumno.getPersona().getId()).isPresent()) {
+        Optional<Usuario> existingOpt = usuarioRepository.findByPersonaId(alumno.getPersona().getId());
+        if (existingOpt.isPresent() && existingOpt.get().getEstado() == EstadoRegistro.ACTIVO) {
             throw new IllegalArgumentException("Este alumno ya cuenta con un usuario creado en el sistema.");
         }
 
@@ -285,6 +482,31 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
         Rol rol = rolRepository.findByNombre("ALUMNO")
                 .orElseThrow(() -> new ResourceNotFoundException("Rol ALUMNO no encontrado en el sistema."));
 
+        if (existingOpt.isPresent()) {
+            Usuario existing = existingOpt.get();
+            if (!existing.getNombreUsuario().equalsIgnoreCase(rawUsername)) {
+                existing.setNombreUsuario(finalUsername);
+            }
+            existing.setRol(rol);
+            existing.setPasswordHash(passwordEncoder.encode(rawPassword));
+            existing.setDebeCambiarPassword(true);
+            existing.setEstado(EstadoRegistro.ACTIVO);
+            Usuario reactivated = usuarioRepository.save(existing);
+            bitacoraService.registrarEvento(
+                    "SEGURIDAD",
+                    "REACTIVACIÓN DE USUARIO",
+                    "ACTUALIZACION",
+                    reactivated.getId(),
+                    "Usuario: @" + reactivated.getNombreUsuario(),
+                    "Rol: ALUMNO · Matrícula: " + alumno.getMatricula() + " · Acceso reactivado",
+                    "reactivó la cuenta @" + reactivated.getNombreUsuario() + " para el alumno " + alumno.getMatricula(),
+                    "USR-#" + reactivated.getId(),
+                    reactivated.getEstado().name(),
+                    Map.of("nombreUsuario", reactivated.getNombreUsuario(), "rol", "ALUMNO", "matricula", alumno.getMatricula())
+            );
+            return toResponse(reactivated);
+        }
+
         Usuario usuario = usuarioRepository.save(Usuario.builder()
                 .persona(alumno.getPersona())
                 .rol(rol)
@@ -294,12 +516,28 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
                 .estado(EstadoRegistro.ACTIVO)
                 .build());
 
+        bitacoraService.registrarEvento(
+                "SEGURIDAD",
+                "ALTA DE USUARIO",
+                "CREACION",
+                usuario.getId(),
+                "Usuario: @" + usuario.getNombreUsuario(),
+                "Rol: ALUMNO · Matrícula: " + alumno.getMatricula(),
+                "generó la cuenta @" + usuario.getNombreUsuario() + " para el alumno " + alumno.getMatricula(),
+                "USR-#" + usuario.getId(),
+                usuario.getEstado().name(),
+                Map.of("nombreUsuario", usuario.getNombreUsuario(), "rol", "ALUMNO", "matricula", alumno.getMatricula())
+        );
+
         return toResponse(usuario);
     }
 
     @Override
     @Transactional
     public UsuarioResponse crearUsuarioParaDocente(Long docenteId, CrearUsuarioDirectoRequest request) {
+        if (isCurrentUserSupervisorOnly()) {
+            throw new AccessDeniedException("Como Supervisor no tienes permiso para crear cuentas de acceso de docentes.");
+        }
         Docente docente = docenteRepository.findById(docenteId)
                 .orElseThrow(() -> new ResourceNotFoundException("Docente no encontrado con ID: " + docenteId));
 
@@ -343,7 +581,20 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
             existing.setPasswordHash(passwordEncoder.encode(rawPassword));
             existing.setDebeCambiarPassword(true);
             existing.setEstado(EstadoRegistro.ACTIVO);
-            return toResponse(usuarioRepository.save(existing));
+            Usuario reactivated = usuarioRepository.save(existing);
+            bitacoraService.registrarEvento(
+                    "SEGURIDAD",
+                    "REACTIVACIÓN DE USUARIO",
+                    "ACTUALIZACION",
+                    reactivated.getId(),
+                    "Usuario: @" + reactivated.getNombreUsuario(),
+                    "Rol: DOCENTE · Acceso reactivado",
+                    "reactivó la cuenta @" + reactivated.getNombreUsuario() + " para el docente",
+                    "USR-#" + reactivated.getId(),
+                    reactivated.getEstado().name(),
+                    Map.of("nombreUsuario", reactivated.getNombreUsuario(), "rol", "DOCENTE")
+            );
+            return toResponse(reactivated);
         }
 
         Usuario usuario = usuarioRepository.save(Usuario.builder()
@@ -354,6 +605,20 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
                 .debeCambiarPassword(true)
                 .estado(EstadoRegistro.ACTIVO)
                 .build());
+
+        String codigoDocente = docente.getCodigo() != null ? docente.getCodigo() : "DOC-#" + docente.getId();
+        bitacoraService.registrarEvento(
+                "SEGURIDAD",
+                "ALTA DE USUARIO",
+                "CREACION",
+                usuario.getId(),
+                "Usuario: @" + usuario.getNombreUsuario(),
+                "Rol: DOCENTE · Código: " + codigoDocente,
+                "generó la cuenta @" + usuario.getNombreUsuario() + " para el docente " + codigoDocente,
+                "USR-#" + usuario.getId(),
+                usuario.getEstado().name(),
+                Map.of("nombreUsuario", usuario.getNombreUsuario(), "rol", "DOCENTE", "codigoDocente", codigoDocente)
+        );
 
         return toResponse(usuario);
     }

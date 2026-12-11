@@ -11,7 +11,8 @@ import {
   Clock,
   GraduationCap,
   AlertCircle,
-  FolderPlus
+  FolderPlus,
+  Eye
 } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -23,6 +24,8 @@ const props = defineProps({
 
 const emit = defineEmits([
   'add-group',
+  'edit-group',
+  'view-group',
   'edit-course',
   'add-schedule',
   'assign-teacher'
@@ -86,6 +89,13 @@ function formatTime(t) {
   if (!t) return ''
   return String(t).substring(0, 5)
 }
+
+function getGroupTeachers(group) {
+  if (Array.isArray(group.docentesAsignados) && group.docentesAsignados.length > 0) {
+    return group.docentesAsignados
+  }
+  return group.docenteAsignado ? [group.docenteAsignado] : []
+}
 </script>
 
 <template>
@@ -131,6 +141,22 @@ function formatTime(t) {
               <span class="course-meta-tag meta-tag">
                 <strong>{{ course.totalAlumnos }}</strong> {{ course.totalAlumnos === 1 ? 'Alumno inscrito' : 'Alumnos inscritos' }}
               </span>
+              <template v-if="course.ofertaActual">
+                <span class="meta-bullet">•</span>
+                <span
+                  v-if="course.ofertaActual.cobraInscripcion === false"
+                  class="course-meta-tag meta-tag"
+                >
+                  Sin inscripción · Mensualidad <strong>${{ Number(course.ofertaActual.costoMensualidad ?? 200).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}</strong>
+                </span>
+                <span
+                  v-else
+                  class="course-meta-tag meta-tag"
+                >
+                  Inscripción <strong>${{ Number(course.ofertaActual.costoInscripcion ?? 300).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}</strong>
+                  + Mensualidad <strong>${{ Number(course.ofertaActual.costoMensualidad ?? 200).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}</strong>
+                </span>
+              </template>
             </div>
           </div>
         </div>
@@ -187,8 +213,8 @@ function formatTime(t) {
             :key="group.id"
             class="group-card-item"
           >
-            <!-- Group Header: Title & Category -->
-            <div class="group-card-header">
+            <!-- Group Header: Title, Category & Quick Edit -->
+            <div class="group-card-header group-card-header-flex">
               <div>
                 <div class="group-title-row">
                   <h4>{{ group.nombreGrupo }}</h4>
@@ -199,30 +225,53 @@ function formatTime(t) {
                 </div>
                 <small class="group-id-sub">Grupo ID: #{{ group.id }}</small>
               </div>
+              <button
+                type="button"
+                class="group-edit-icon-btn"
+                title="Editar grupo y docentes"
+                @click="emit('edit-group', group, course)"
+              >
+                <Pencil :size="13" />
+                <span>Editar</span>
+              </button>
             </div>
 
-            <!-- Teacher Section -->
+            <!-- Teacher Section (Supports Multiple Teachers) -->
             <div class="group-section-block">
               <div class="section-label-row">
-                <span class="section-label">Instructor / Docente</span>
+                <span class="section-label">
+                  Docentes a cargo
+                  <span v-if="getGroupTeachers(group).length > 0" class="teacher-count-pill">
+                    {{ getGroupTeachers(group).length }}
+                  </span>
+                </span>
                 <button
+                  type="button"
                   class="sub-action-link"
                   @click="emit('assign-teacher', group, course.nombre)"
                 >
-                  {{ group.docenteAsignado ? 'Cambiar' : '+ Asignar' }}
+                  {{ getGroupTeachers(group).length > 0 ? 'Gestionar' : '+ Asignar' }}
                 </button>
               </div>
 
               <div
-                v-if="group.docenteAsignado"
-                class="teacher-assigned-badge"
+                v-if="getGroupTeachers(group).length > 0"
+                class="multi-teachers-list"
               >
-                <div class="teacher-avatar">
-                  {{ group.docenteAsignado.nombre?.charAt(0).toUpperCase() }}
-                </div>
-                <div class="teacher-info">
-                  <strong>{{ group.docenteAsignado.nombre }} {{ group.docenteAsignado.apellidoPaterno || '' }}</strong>
-                  <small>{{ group.docenteAsignado.especialidad || 'Docente de Taller' }}</small>
+                <div
+                  v-for="doc in getGroupTeachers(group)"
+                  :key="doc.id"
+                  class="teacher-assigned-badge"
+                >
+                  <div class="teacher-avatar">
+                    {{ (doc.nombre || doc.nombreCompleto || 'D').charAt(0).toUpperCase() }}
+                  </div>
+                  <div class="teacher-info">
+                    <strong>
+                      {{ doc.nombreCompleto || `${doc.nombre || ''} ${doc.apellidoPaterno || ''} ${doc.apellidoMaterno || ''}`.trim() }}
+                    </strong>
+                    <small>{{ doc.especialidad || 'Docente de Taller' }}</small>
+                  </div>
                 </div>
               </div>
               <div
@@ -239,6 +288,7 @@ function formatTime(t) {
               <div class="section-label-row">
                 <span class="section-label">Horarios Semanales</span>
                 <button
+                  type="button"
                   class="sub-action-link"
                   @click="emit('add-schedule', group, course.nombre)"
                 >
@@ -267,12 +317,21 @@ function formatTime(t) {
               </div>
             </div>
 
-            <!-- Students & Enrollment Stats -->
-            <div class="group-card-footer">
+            <!-- Students, Enrollment Stats & Quick View Group -->
+            <div class="group-card-footer group-card-footer-actions">
               <div class="students-count-tag">
                 <GraduationCap :size="14" />
                 <span><strong>{{ group.totalInscritos }}</strong> alumnos inscritos</span>
               </div>
+              <button
+                type="button"
+                class="btn-ver-grupo"
+                title="Ver detalle completo del grupo, docentes y alumnos inscritos"
+                @click="emit('view-group', group, course)"
+              >
+                <Eye :size="14" />
+                <span>Ver Grupo</span>
+              </button>
             </div>
           </div>
         </div>
@@ -361,5 +420,123 @@ function formatTime(t) {
 
 :global([data-theme="salmon"]) .course-meta-tags .meta-bullet {
   color: #94a3b8 !important;
+}
+
+.group-card-header-flex {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.group-edit-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-secondary, #475569);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.group-edit-icon-btn:hover {
+  border-color: var(--accent-primary, #9b2242);
+  color: var(--accent-primary, #9b2242);
+}
+
+.teacher-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: rgba(155, 34, 66, 0.12);
+  color: var(--accent-primary, #9b2242);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.multi-teachers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.group-card-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btn-ver-grupo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(155, 34, 66, 0.25);
+  background: rgba(155, 34, 66, 0.08);
+  color: var(--accent-primary, #9b2242);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-ver-grupo:hover {
+  background: var(--accent-primary, #9b2242);
+  color: #ffffff;
+  border-color: var(--accent-primary, #9b2242);
+}
+
+:global([data-theme="dark"]) .group-edit-icon-btn {
+  background: rgba(30, 41, 59, 0.9);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+}
+
+:global([data-theme="dark"]) .group-edit-icon-btn:hover {
+  border-color: #fb7185;
+  color: #fda4af;
+}
+
+:global([data-theme="dark"]) .teacher-count-pill {
+  background: rgba(244, 63, 94, 0.2);
+  color: #fda4af;
+}
+
+:global([data-theme="dark"]) .btn-ver-grupo {
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(244, 63, 94, 0.35);
+  color: #fda4af;
+}
+
+:global([data-theme="dark"]) .btn-ver-grupo:hover {
+  background: #e11d48;
+  border-color: #e11d48;
+  color: #ffffff;
+}
+
+:global([data-theme="salmon"]) .btn-ver-grupo {
+  background: rgba(217, 95, 75, 0.12);
+  border-color: rgba(217, 95, 75, 0.35);
+  color: #b44634;
+}
+
+:global([data-theme="salmon"]) .btn-ver-grupo:hover {
+  background: #d95f4b;
+  border-color: #d95f4b;
+  color: #ffffff;
 }
 </style>

@@ -128,6 +128,7 @@ public class AiAssistantService {
         status.put("memoryMessagesCount", state.messages().size());
         status.put("activeModules", state.activeModules());
         status.put("maxHistoryMessages", properties.getMaxHistoryMessages());
+        status.put("numPredict", properties.getNumPredict());
         return status;
     }
 }

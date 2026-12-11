@@ -14,8 +14,9 @@ WORKDIR /app
 
 RUN apk add --no-cache curl \
     && addgroup -S sigec && adduser -S sigec -G sigec \
-    && mkdir -p /app/uploads \
-    && chown -R sigec:sigec /app
+    && mkdir -p /app/uploads/fotos/alumnos /app/uploads/fotos/docentes /app/uploads/fotos/usuarios /app/uploads/plantillas \
+    && chown -R sigec:sigec /app \
+    && chmod -R 775 /app/uploads
 
 COPY --from=builder /build/target/*.jar /app/app.jar
 

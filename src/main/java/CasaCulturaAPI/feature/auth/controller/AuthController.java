@@ -65,11 +65,25 @@ public class AuthController {
                 service.listarPersonasSinUsuario()));
     }
 
-    @DeleteMapping("/usuarios/{id}")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PatchMapping("/usuarios/{id}/desactivar")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
     public ResponseEntity<ApiResponse<?>> deactivateUser(@PathVariable Long id) {
         service.desactivar(id);
-        return ResponseEntity.ok(new ApiResponse<>(true, "Usuario desactivado.", null));
+        return ResponseEntity.ok(new ApiResponse<>(true, "Usuario dado de baja exitosamente.", null));
+    }
+
+    @PatchMapping("/usuarios/{id}/activar")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> activateUser(@PathVariable Long id) {
+        service.activar(id);
+        return ResponseEntity.ok(new ApiResponse<>(true, "Usuario reactivado exitosamente.", null));
+    }
+
+    @DeleteMapping("/usuarios/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> deleteUser(@PathVariable Long id) {
+        service.eliminar(id);
+        return ResponseEntity.ok(new ApiResponse<>(true, "Usuario eliminado permanentemente.", null));
     }
 
     @PutMapping("/usuarios/{id}/password")

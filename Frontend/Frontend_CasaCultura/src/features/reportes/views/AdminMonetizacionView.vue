@@ -13,16 +13,13 @@ import {
   Sparkles
 } from 'lucide-vue-next'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
+import { resolvePaymentAmount } from '../../../utils/workshopBilling.js'
 
 const router = useRouter()
 const { data, showToast } = useAdminData()
 
 function getPaymentAmount(p) {
-  if (p.monto && Number(p.monto) > 0) return Number(p.monto)
-  if (p.tipoPago === 'INSCRIPCION') return 500
-  if (p.tipoPago === 'MENSUALIDAD') return 400
-  if (p.tipoPago === 'RECARGO') return 150
-  return 400
+  return resolvePaymentAmount(p, data.ofertas, data.grupos, data.inscripciones)
 }
 
 const monetizationStats = computed(() => {

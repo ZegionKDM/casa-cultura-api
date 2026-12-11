@@ -13,7 +13,18 @@ import {
 } from 'lucide-vue-next'
 import institutionalLogo from '../../../assets/logo-casa-cultura.png'
 import { useUnsavedChangesModal } from '../../../composables/useUnsavedChangesModal.js'
-import { useDocumentTemplates } from '../composables/useDocumentTemplates.js'
+import { confirmAction } from '../../../composables/useConfirmDialog.js'
+import { useToast } from '../../../composables/useToast.js'
+import {
+  useDocumentTemplates,
+  hasStoredUserSession,
+  isCurrentUserSuperAdmin
+} from '../composables/useDocumentTemplates.js'
+import {
+  createFactoryDiplomaTemplateFields,
+  getDefaultDiplomaCycle,
+  getDefaultDiplomaLocationDate
+} from '../constants/documentTemplateDefaults.js'
 import { buildDiplomaPrintDocument, printIsolatedHtml } from '../../../utils/printDocument.js'
 
 const props = defineProps({
@@ -46,6 +57,8 @@ const selectedCursoId = ref('')
 const isPrinting = ref(false)
 const templateFeedback = ref(null) // { type: 'success' | 'error', text: string }
 
+const { showToast } = useToast()
+
 const {
   diplomaTemplateUrl,
   isSavingTemplate,
@@ -55,20 +68,14 @@ const {
 } = useDocumentTemplates()
 
 const activeBgUrl = computed(() => diplomaTemplateUrl.value)
+const isSuperAdminAllowed = computed(
+  () => props.canManageDesign && (!hasStoredUserSession() || isCurrentUserSuperAdmin())
+)
 
 const form = reactive({
-  tipoDocumento: 'DIPLOMA', // 'DIPLOMA' | 'RECONOCIMIENTO' | 'CONSTANCIA'
+  ...createFactoryDiplomaTemplateFields(),
   nombreAlumno: '',
-  nombreCurso: '',
-  horasLectivas: '60 horas de formación artística y cultural',
-  ciclo: 'Ciclo Escolar 2026-A',
-  lugarFecha: 'Heroica Ciudad de Tlaxiaco, Oaxaca, a 15 de Julio de 2026',
-  textoReconocimiento:
-    'Por haber concluido y acreditado satisfactoriamente los módulos de formación artística y desarrollo cultural correspondientes al taller de:',
-  firmante1Nombre: 'Lic. Dirección General',
-  firmante1Cargo: 'Director(a) de la Casa de la Cultura',
-  firmante2Nombre: 'Mtro. Instructor Titular',
-  firmante2Cargo: 'Tallerista Responsable'
+  nombreCurso: ''
 })
 
 const { handleBackdropMouseDown, handleBackdropMouseUp } = useUnsavedChangesModal(
@@ -88,14 +95,8 @@ watch(
         form.nombreCurso = props.initialData.taller || props.initialData.curso
       }
       const now = new Date()
-      const year = now.getFullYear()
-      const isA = now.getMonth() < 6
-      form.ciclo = `Ciclo Escolar ${year}-${isA ? 'A' : 'B'}`
-      form.lugarFecha = `Heroica Ciudad de Tlaxiaco, Oax., a ${now.toLocaleDateString('es-MX', {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric'
-      })}`
+      form.ciclo = getDefaultDiplomaCycle(now)
+      form.lugarFecha = getDefaultDiplomaLocationDate(now)
       loadTemplates()
     }
   },
@@ -119,7 +120,7 @@ function onCourseSelected() {
 }
 
 async function handleCustomBgUpload(event) {
-  if (!props.canManageDesign) return
+  if (!isSuperAdminAllowed.value) return
   const input = event.target
   const file = input?.files?.[0]
   if (!file) return
@@ -127,34 +128,43 @@ async function handleCustomBgUpload(event) {
   templateFeedback.value = null
   try {
     await uploadTemplate('diploma', file)
-    templateFeedback.value = {
-      type: 'success',
-      text: 'Diseño de diploma guardado y aplicado para todos los usuarios.'
-    }
+    const msg = 'Diseño de diploma guardado y aplicado para todos los usuarios.'
+    templateFeedback.value = { type: 'success', text: msg }
+    showToast(msg, 'success')
   } catch (err) {
-    templateFeedback.value = {
-      type: 'error',
-      text: err?.message || 'No se pudo subir el diseño personalizado.'
-    }
+    const msg = err?.message || 'No se pudo subir el diseño personalizado.'
+    templateFeedback.value = { type: 'error', text: msg }
+    showToast(msg, 'error')
   } finally {
     if (input) input.value = ''
   }
 }
 
-async function removeCustomBg() {
-  if (!props.canManageDesign) return
+async function handleResetDiplomaDesign() {
+  if (!isSuperAdminAllowed.value || isSavingTemplate.value) return
+
+  const confirmed = await confirmAction({
+    title: 'Restaurar diseño original de Diploma',
+    message:
+      'Se perderán las modificaciones actuales de la plantilla de diploma (tipo de documento, textos, firmas y fondo personalizado) y se volverá al diseño oficial de fábrica. La plantilla de credencial no se verá afectada. ¿Deseas continuar?',
+    confirmText: 'Sí, restaurar diseño',
+    cancelText: 'Cancelar',
+    variant: 'warning'
+  })
+  if (!confirmed) return
+
   templateFeedback.value = null
   try {
     await resetTemplate('diploma')
-    templateFeedback.value = {
-      type: 'success',
-      text: 'Se restableció el diseño institucional oficial de diplomas.'
-    }
+    Object.assign(form, createFactoryDiplomaTemplateFields())
+
+    const msg = 'Diseño original de diploma restaurado correctamente.'
+    templateFeedback.value = { type: 'success', text: msg }
+    showToast(msg, 'success')
   } catch (err) {
-    templateFeedback.value = {
-      type: 'error',
-      text: err?.message || 'No se pudo restablecer el diseño.'
-    }
+    const msg = err?.message || 'No se pudo restablecer el diseño original de diploma.'
+    templateFeedback.value = { type: 'error', text: msg }
+    showToast(msg, 'error')
   }
 }
 
@@ -343,11 +353,11 @@ async function handlePrint() {
 
           <!-- Custom Background Upload (EXCLUSIVO SUPER ADMIN) -->
           <div
-            v-if="canManageDesign"
+            v-if="isSuperAdminAllowed"
             class="field template-upload-box"
             data-testid="diploma-design-controls"
           >
-            <label>Diseño de Fondo del Diploma:</label>
+            <label>Plantilla y Diseño del Diploma:</label>
             <div class="upload-btn-row">
               <label
                 class="btn-upload-template"
@@ -365,14 +375,15 @@ async function handlePrint() {
                 />
               </label>
               <button
-                v-if="activeBgUrl"
                 type="button"
                 class="btn-reset-template"
-                title="Restaurar marco oficial"
+                data-testid="reset-diploma-design-btn"
+                title="Restaurar diseño original de fábrica del diploma"
                 :disabled="isSavingTemplate"
-                @click="removeCustomBg"
+                @click="handleResetDiplomaDesign"
               >
                 <RotateCcw :size="14" />
+                <span>Restaurar diseño original</span>
               </button>
             </div>
             <div
@@ -698,6 +709,7 @@ async function handlePrint() {
 .upload-btn-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
 }
@@ -731,20 +743,30 @@ async function handlePrint() {
 }
 
 .btn-reset-template {
-  width: 28px;
-  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
   border-radius: 6px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #fecaca;
   background: #ffffff;
-  color: #dc2626;
-  display: grid;
-  place-items: center;
+  color: #b91c1c;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
+  transition: opacity 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
 }
 
 .btn-reset-template:hover:not(:disabled) {
   background: #fef2f2;
-  border-color: #fca5a5;
+  border-color: #f87171;
+  color: #991b1b;
+}
+
+.btn-reset-template:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 
 .inline-template-feedback {

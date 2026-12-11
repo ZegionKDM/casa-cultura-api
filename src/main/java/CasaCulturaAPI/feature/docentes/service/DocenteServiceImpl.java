@@ -1,8 +1,10 @@
 package CasaCulturaAPI.feature.docentes.service;
 
 import CasaCulturaAPI.feature.auth.repository.UsuarioRepository;
+import CasaCulturaAPI.feature.bitacora.service.BitacoraService;
 import CasaCulturaAPI.feature.docentes.dto.request.DocenteRequest;
 import CasaCulturaAPI.feature.docentes.dto.response.DocenteResponse;
+import CasaCulturaAPI.feature.catalogo.repository.GrupoRepository;
 import CasaCulturaAPI.feature.docentes.repository.AsignacionDocenteRepository;
 import CasaCulturaAPI.feature.docentes.repository.DocenteRepository;
 import CasaCulturaAPI.shared.entity.*;
@@ -13,7 +15,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -21,7 +25,9 @@ public class DocenteServiceImpl implements DocenteService {
     private final DocenteRepository docenteRepository;
     private final PersonaRepository personaRepository;
     private final AsignacionDocenteRepository asignacionDocenteRepository;
+    private final GrupoRepository grupoRepository;
     private final UsuarioRepository usuarioRepository;
+    private final BitacoraService bitacoraService;
 
     @PostConstruct
     @Transactional
@@ -52,11 +58,32 @@ public class DocenteServiceImpl implements DocenteService {
                 .fotoUrl(request.getFotoUrl())
                 .build());
 
-        return toResponse(docenteRepository.save(Docente.builder()
+        Docente saved = docenteRepository.save(Docente.builder()
                 .persona(persona)
                 .codigo(codigo)
                 .especialidad(request.getEspecialidad())
-                .build()));
+                .build());
+
+        String nombreCompleto = formatNombreDocente(persona);
+        Map<String, Object> detalles = new LinkedHashMap<>();
+        detalles.put("codigo", saved.getCodigo());
+        detalles.put("nombreCompleto", nombreCompleto);
+        detalles.put("especialidad", saved.getEspecialidad());
+        detalles.put("correo", persona.getCorreo());
+        detalles.put("telefono", persona.getTelefono());
+        bitacoraService.registrarEvento(
+                "DOCENTES",
+                "ALTA DE DOCENTE",
+                "CREACION",
+                saved.getId(),
+                nombreCompleto,
+                "Especialidad: " + (saved.getEspecialidad() != null ? saved.getEspecialidad() : "General") + " · Código: " + saved.getCodigo(),
+                "realizó el registro del docente " + nombreCompleto + " (" + saved.getCodigo() + ")",
+                saved.getCodigo(),
+                saved.getEstado() != null ? saved.getEstado().name() : "ACTIVO",
+                detalles
+        );
+        return toResponse(saved);
     }
 
     @Override @Transactional(readOnly = true)
@@ -95,7 +122,28 @@ public class DocenteServiceImpl implements DocenteService {
 
         docente.setEspecialidad(request.getEspecialidad());
         personaRepository.save(persona);
-        return toResponse(docenteRepository.save(docente));
+        docente.setUpdatedAt(java.time.LocalDateTime.now());
+        Docente saved = docenteRepository.save(docente);
+
+        String nombreCompleto = formatNombreDocente(persona);
+        Map<String, Object> detalles = new LinkedHashMap<>();
+        detalles.put("codigo", saved.getCodigo());
+        detalles.put("nombreCompleto", nombreCompleto);
+        detalles.put("especialidad", saved.getEspecialidad());
+        detalles.put("correo", persona.getCorreo());
+        bitacoraService.registrarEvento(
+                "DOCENTES",
+                "ACTUALIZACIÓN DE DOCENTE",
+                "ACTUALIZACION",
+                saved.getId(),
+                nombreCompleto,
+                "Especialidad: " + (saved.getEspecialidad() != null ? saved.getEspecialidad() : "General") + " · Código: " + saved.getCodigo(),
+                "actualizó los datos del docente " + nombreCompleto + " (" + saved.getCodigo() + ")",
+                saved.getCodigo(),
+                saved.getEstado() != null ? saved.getEstado().name() : "ACTIVO",
+                detalles
+        );
+        return toResponse(saved);
     }
 
     @Override @Transactional
@@ -103,6 +151,19 @@ public class DocenteServiceImpl implements DocenteService {
         Docente docente = find(id);
         docente.setEstado(EstadoRegistro.INACTIVO);
         docenteRepository.save(docente);
+        String nombreCompleto = formatNombreDocente(docente.getPersona());
+        bitacoraService.registrarEvento(
+                "DOCENTES",
+                "BAJA DE DOCENTE",
+                "ELIMINACION",
+                docente.getId(),
+                nombreCompleto,
+                "Código: " + docente.getCodigo() + " · Estado actualizado a INACTIVO",
+                "dio de baja al docente " + nombreCompleto + " (" + docente.getCodigo() + ")",
+                docente.getCodigo(),
+                EstadoRegistro.INACTIVO.name(),
+                Map.of("codigo", docente.getCodigo(), "estado", EstadoRegistro.INACTIVO.name())
+        );
     }
 
     @Override @Transactional
@@ -110,14 +171,37 @@ public class DocenteServiceImpl implements DocenteService {
         Docente docente = find(id);
         docente.setEstado(EstadoRegistro.ACTIVO);
         docenteRepository.save(docente);
+        String nombreCompleto = formatNombreDocente(docente.getPersona());
+        bitacoraService.registrarEvento(
+                "DOCENTES",
+                "REACTIVACIÓN DE DOCENTE",
+                "ACTUALIZACION",
+                docente.getId(),
+                nombreCompleto,
+                "Código: " + docente.getCodigo() + " · Estado actualizado a ACTIVO",
+                "reactivó al docente " + nombreCompleto + " (" + docente.getCodigo() + ")",
+                docente.getCodigo(),
+                EstadoRegistro.ACTIVO.name(),
+                Map.of("codigo", docente.getCodigo(), "estado", EstadoRegistro.ACTIVO.name())
+        );
     }
 
     @Override @Transactional
     public void eliminar(Long id) {
         Docente docente = find(id);
         Persona persona = docente.getPersona();
+        String nombreCompleto = formatNombreDocente(persona);
+        String codigoEliminado = docente.getCodigo() != null ? docente.getCodigo() : "DOC-#" + docente.getId();
 
-        // 1. Eliminar asignaciones a grupos asociadas a este docente
+        // 1. Desvincular al docente de la tabla muchos-a-muchos grupo_docentes
+        List<Grupo> gruposAsociados = grupoRepository.findByDocentesId(docente.getId());
+        for (Grupo grupo : gruposAsociados) {
+            if (grupo.getDocentes() != null && grupo.getDocentes().removeIf(d -> d.getId().equals(docente.getId()))) {
+                grupoRepository.save(grupo);
+            }
+        }
+
+        // 2. Eliminar asignaciones a grupos asociadas a este docente
         List<AsignacionDocente> asignaciones = asignacionDocenteRepository.findByDocenteOrderByFechaInicioDesc(docente);
         if (asignaciones != null && !asignaciones.isEmpty()) {
             asignacionDocenteRepository.deleteAll(asignaciones);
@@ -136,6 +220,27 @@ public class DocenteServiceImpl implements DocenteService {
         if (persona != null) {
             personaRepository.delete(persona);
         }
+
+        bitacoraService.registrarEvento(
+                "DOCENTES",
+                "ELIMINACIÓN DE DOCENTE",
+                "ELIMINACION",
+                id,
+                nombreCompleto,
+                "Código liberado: " + codigoEliminado,
+                "eliminó permanentemente al docente " + nombreCompleto + " (" + codigoEliminado + ")",
+                codigoEliminado,
+                "ELIMINADO",
+                Map.of("codigo", codigoEliminado, "nombreCompleto", nombreCompleto)
+        );
+    }
+
+    private String formatNombreDocente(Persona p) {
+        if (p == null) return "Docente";
+        return String.format("%s %s %s",
+                p.getNombre() != null ? p.getNombre() : "",
+                p.getApellidoPaterno() != null ? p.getApellidoPaterno() : "",
+                p.getApellidoMaterno() != null ? p.getApellidoMaterno() : "").trim().replaceAll("\\s+", " ");
     }
 
     /**

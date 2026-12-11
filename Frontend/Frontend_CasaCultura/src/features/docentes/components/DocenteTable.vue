@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue'
+import { resolveMediaUrl } from '../../../utils/mediaUrl.js'
 import {
   MoreVertical,
   UserPlus,
@@ -24,6 +25,18 @@ const props = defineProps({
 const emit = defineEmits(['edit', 'deactivate', 'activate', 'assign', 'create-user', 'delete'])
 
 const activeActionMenu = ref(null)
+const brokenPhotoIds = ref(new Set())
+
+function getTeacherPhotoSrc(item) {
+  if (!item || brokenPhotoIds.value.has(item.id)) return ''
+  return resolveMediaUrl(item.fotoUrl)
+}
+
+function markPhotoBroken(id) {
+  const next = new Set(brokenPhotoIds.value)
+  next.add(id)
+  brokenPhotoIds.value = next
+}
 
 function toggleActionMenu(id) {
   activeActionMenu.value = activeActionMenu.value === id ? null : id
@@ -58,10 +71,11 @@ function hasUserAccount(item) {
             <div class="user-cell">
               <div class="avatar">
                 <img
-                  v-if="item.fotoUrl"
-                  :src="item.fotoUrl"
+                  v-if="getTeacherPhotoSrc(item)"
+                  :src="getTeacherPhotoSrc(item)"
                   alt="Foto del docente"
                   class="avatar-img-table"
+                  @error="markPhotoBroken(item.id)"
                 />
                 <span v-else>{{ item.nombre ? item.nombre.charAt(0).toUpperCase() : 'D' }}</span>
               </div>
@@ -134,16 +148,20 @@ function hasUserAccount(item) {
 
               <button
                 v-if="item.estado !== 'INACTIVO' && item.estado !== 'BAJA'"
+                class="deactivate-opt"
                 @click="emit('deactivate', item.id); activeActionMenu = null"
               >
                 <UserMinus :size="15" /> Dar de baja
               </button>
               <button
                 v-else
+                class="activate-opt"
                 @click="emit('activate', item.id); activeActionMenu = null"
               >
-                <UserCheck :size="15" /> Reactivar docente
+                <UserCheck :size="15" /> Activar
               </button>
+
+              <div class="menu-divider"></div>
 
               <button
                 class="delete-opt"
@@ -301,6 +319,28 @@ function hasUserAccount(item) {
 
 .row-menu button:hover {
   background: #f5f6f9;
+}
+
+.row-menu button.activate-opt {
+  color: #15803d;
+}
+
+.row-menu button.activate-opt:hover {
+  background: #dcfce7;
+}
+
+.row-menu button.deactivate-opt {
+  color: #b45309;
+}
+
+.row-menu button.deactivate-opt:hover {
+  background: #fef3c7;
+}
+
+.row-menu .menu-divider {
+  height: 1px;
+  background: #e5e7eb;
+  margin: 4px 0;
 }
 
 .row-menu button.delete-opt {

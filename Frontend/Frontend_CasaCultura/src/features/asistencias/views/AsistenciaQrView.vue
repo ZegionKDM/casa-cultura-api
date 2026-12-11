@@ -652,13 +652,20 @@ async function processQrAttendance(credentialText) {
 
   } catch (err) {
     const errorMsg = err.message || 'Error al validar credencial con el servidor'
+    const isInactiveBlocked =
+      errorMsg.includes('Asistencia bloqueada') ||
+      errorMsg.includes('dado de baja') ||
+      errorMsg.includes('INACTIVO')
+
     scanState.value = 'error'
     scanFeedbackMessage.value = errorMsg
-    showLiveToast('Registro No Válido', errorMsg, 'error')
+    showLiveToast(isInactiveBlocked ? 'Asistencia Bloqueada' : 'Registro No Válido', errorMsg, 'error')
     playTone('error')
 
     let badgeLabel = 'Rechazado'
-    if (errorMsg.includes('Fuera de horario')) {
+    if (isInactiveBlocked) {
+      badgeLabel = 'Alumno INACTIVO'
+    } else if (errorMsg.includes('Fuera de horario')) {
       badgeLabel = 'Fuera de Horario'
     } else if (errorMsg.includes('Sin clase programada hoy') || errorMsg.includes('Sin clase hoy')) {
       badgeLabel = 'Sin Clase Hoy'
@@ -668,10 +675,12 @@ async function processQrAttendance(credentialText) {
       badgeLabel = 'QR no Encontrado'
     }
 
+    const rejectedTitle = isInactiveBlocked ? 'Alumno Dado de Baja (INACTIVO)' : 'Credencial Rechazada'
+
     lastScanDetail.value = {
-      alumno: 'Credencial Rechazada',
+      alumno: rejectedTitle,
       matricula: credentialText.length <= 18 ? credentialText : credentialText.slice(0, 18) + '...',
-      grupo: 'Validación no completada',
+      grupo: isInactiveBlocked ? 'Asistencia bloqueada por estatus INACTIVO' : 'Validación no completada',
       hora: currentTimeStr,
       badgeStatus: 'error',
       badgeLabel,
@@ -679,9 +688,9 @@ async function processQrAttendance(credentialText) {
     }
 
     store.addScan({
-      alumno: 'Credencial Rechazada',
+      alumno: rejectedTitle,
       matricula: credentialText.length <= 18 ? credentialText : credentialText.slice(0, 18) + '...',
-      grupo: 'Validación no completada',
+      grupo: isInactiveBlocked ? 'Asistencia bloqueada por estatus INACTIVO' : 'Validación no completada',
       hora: currentTimeStr,
       badgeStatus: 'error',
       badgeLabel,

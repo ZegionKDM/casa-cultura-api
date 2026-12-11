@@ -45,6 +45,12 @@ public class CatalogController {
     @GetMapping("/categorias-edad")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'DOCENTE', 'SUPERVISOR')")
     public ResponseEntity<ApiResponse<?>> listarCategorias() { return ok(service.listarCategorias()); }
+    @DeleteMapping("/categorias-edad/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> eliminarCategoria(@PathVariable Long id) {
+        service.eliminarCategoria(id);
+        return ok("Categoría de edad eliminada correctamente.");
+    }
     @PostMapping("/ofertas")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
     public ResponseEntity<ApiResponse<?>> crearOferta(@Valid @RequestBody OfertaCursoRequest request) { return created(service.crearOferta(request)); }
@@ -67,6 +73,11 @@ public class CatalogController {
     @GetMapping("/grupos")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'DOCENTE', 'SUPERVISOR')")
     public ResponseEntity<ApiResponse<?>> listarGrupos() { return ok(service.listarGrupos()); }
+    @GetMapping("/grupos/{id}/detalle")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'DOCENTE', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> obtenerDetalleGrupo(@PathVariable Long id) {
+        return ok(service.obtenerDetalleGrupo(id));
+    }
     @PostMapping("/horarios")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
     public ResponseEntity<ApiResponse<?>> crearHorario(@Valid @RequestBody HorarioRequest request) { return created(service.crearHorario(request)); }

@@ -4,12 +4,17 @@ import { useUnsavedChangesModal } from '../../../composables/useUnsavedChangesMo
 import { calculateNextPaymentFolio } from '../../../utils/matriculaGenerator.js'
 import { getNextPaymentFolio } from '../../../services/superAdminService.js'
 import {
+  DEFAULT_COSTO_MENSUALIDAD,
+  analyzeEnrollmentPayments,
+  formatMxn,
+  getMonthName
+} from '../../../utils/workshopBilling.js'
+import {
   X,
   Search,
   Check,
   CheckCircle2,
   Lock,
-  Calendar,
   Sparkles
 } from 'lucide-vue-next'
 
@@ -56,16 +61,17 @@ const emit = defineEmits(['close', 'save'])
 
 const searchStudent = ref('')
 const selectedEnrollment = ref(null)
+const selectedConceptKey = ref('')
 
 const form = reactive({
   inscripcionId: '',
   referencia: '',
-  tipoPago: 'INSCRIPCION',
+  tipoPago: 'MENSUALIDAD',
   periodo: '',
   fechaVencimiento: '',
   fechaPago: new Date().toISOString().slice(0, 10),
   estado: 'PAGADO',
-  monto: 500
+  monto: DEFAULT_COSTO_MENSUALIDAD
 })
 
 const errors = ref({})
@@ -85,7 +91,7 @@ async function syncNextPaymentFolio() {
 }
 
 function isFormDirty() {
-  return Boolean(form.inscripcionId || (form.periodo && form.periodo !== 'Inscripción Semestral') || form.monto !== 500)
+  return Boolean(form.inscripcionId || form.periodo)
 }
 
 const { handleBackdropMouseDown, handleBackdropMouseUp, handleCloseAttempt } = useUnsavedChangesModal(
@@ -93,14 +99,7 @@ const { handleBackdropMouseDown, handleBackdropMouseUp, handleCloseAttempt } = u
   () => emit('close')
 )
 
-function getMonthName(baseDate, offsetMonths) {
-  const d = new Date(baseDate.getFullYear(), baseDate.getMonth() + offsetMonths, 1)
-  const monthName = d.toLocaleDateString('es-MX', { month: 'long', year: 'numeric' })
-  return monthName.charAt(0).toUpperCase() + monthName.slice(1)
-}
-
-const filteredEnrollments = computed(() => {
-  const q = searchStudent.value.trim().toLowerCase()
+const allEnrollments = computed(() => {
   const list = props.inscripciones.filter(i => i.estado === 'ACTIVA' || !i.estado)
   const allPagos = props.pagos || []
   const allGrupos = props.grupos || []
@@ -108,78 +107,130 @@ const filteredEnrollments = computed(() => {
   const allCursos = props.cursos || []
   const now = new Date()
 
-  const mapped = list.map(i => {
+  return list.map(i => {
     const al = props.alumnos.find(a => a.id === i.alumnoId)
     const per = al?.persona
     const grp = allGrupos.find(g => g.id === i.grupoId)
     const ofr = grp ? allOfertas.find(o => o.id === grp.ofertaId) : null
     const crs = ofr ? allCursos.find(c => c.id === ofr.cursoId) : null
 
-    const isVerano = Boolean(
-      /verano/i.test(ofr?.tipo || '') ||
-      /verano/i.test(crs?.nombre || '') ||
-      /verano/i.test(grp?.nombreGrupo || '') ||
-      /verano/i.test(i.grupo || '')
-    )
-
-    const enrollmentPagos = allPagos.filter(p => p.inscripcionId === i.id && p.estado === 'PAGADO')
-    const hasPaidInscripcion = enrollmentPagos.some(p => p.tipoPago === 'INSCRIPCION')
-    const paidMonthsCount = enrollmentPagos.filter(p => p.tipoPago === 'MENSUALIDAD').length
-
-    // Dates
-    const startDate = ofr?.fechaInicio
-      ? new Date(ofr.fechaInicio + 'T00:00:00')
-      : (i.fechaInscripcion ? new Date(i.fechaInscripcion + 'T00:00:00') : new Date(now.getFullYear(), now.getMonth(), 1))
-    const startDateStr = startDate.toISOString().slice(0, 10)
-
-    let autoTipoPago = 'INSCRIPCION'
-    let autoMonto = 500
-    let autoPeriodo = ''
-    let autoFechaVencimiento = startDateStr
-
-    if (isVerano) {
-      autoTipoPago = 'CURSO_VERANO'
-      autoMonto = ''
-      autoPeriodo = ofr?.tipo || `Verano ${now.getFullYear()}`
-      autoFechaVencimiento = startDateStr
-    } else if (!hasPaidInscripcion) {
-      autoTipoPago = 'INSCRIPCION'
-      autoMonto = 500
-      autoPeriodo = getMonthName(startDate, 0)
-      autoFechaVencimiento = startDateStr
-    } else {
-      // Inscription already paid! Next is Mensualidad
-      autoTipoPago = 'MENSUALIDAD'
-      autoMonto = 400
-      const nextMonthIndex = 1 + paidMonthsCount
-      autoPeriodo = getMonthName(startDate, nextMonthIndex)
-      const nextDue = new Date(startDate.getFullYear(), startDate.getMonth() + nextMonthIndex, 1)
-      autoFechaVencimiento = nextDue.toISOString().slice(0, 10)
-    }
+    const analyzed = analyzeEnrollmentPayments({
+      inscripcion: i,
+      alumno: al,
+      grupo: grp,
+      oferta: ofr,
+      curso: crs,
+      pagos: allPagos,
+      now
+    })
 
     return {
       ...i,
-      fotoUrl: al?.fotoUrl || i.fotoUrl || '',
-      alumno: i.alumno || (al ? `${al.nombre} ${al.apellidoPaterno} ${al.apellidoMaterno || ''}`.trim() : 'Alumno'),
-      matricula: i.matricula || al?.matricula || '',
-      grupo: i.grupo || grp?.nombreGrupo || 'Grupo Cultural',
-      taller: crs?.nombre || 'Taller Cultural',
-      isVerano,
-      hasPaidInscripcion,
-      paidMonthsCount,
-      startDate,
-      startDateStr,
-      autoTipoPago,
-      autoMonto,
-      autoPeriodo,
-      autoFechaVencimiento,
-      _searchStr: `${al?.nombre || ''} ${al?.apellidoPaterno || ''} ${al?.apellidoMaterno || ''} ${per?.nombre || ''} ${i.alumno || ''} ${i.matricula || al?.matricula || ''} ${i.grupo || ''} ${(al?.telefono || per?.telefono || '').replace(/\D/g, '')} ${al?.correo || per?.correo || ''}`.toLowerCase()
+      ...analyzed,
+      grupo: i.grupo || grp?.nombreGrupo || analyzed.nombreGrupo || 'Grupo Cultural',
+      _searchStr: `${al?.nombre || ''} ${al?.apellidoPaterno || ''} ${al?.apellidoMaterno || ''} ${per?.nombre || ''} ${analyzed.alumno || ''} ${analyzed.matricula || ''} ${analyzed.nombreGrupo || ''} ${analyzed.taller || ''} ${(al?.telefono || per?.telefono || '').replace(/\D/g, '')} ${al?.correo || per?.correo || ''}`.toLowerCase()
     }
   })
-
-  if (!q) return mapped.slice(0, 15)
-  return mapped.filter(i => i._searchStr.includes(q)).slice(0, 25)
 })
+
+const filteredEnrollments = computed(() => {
+  const q = searchStudent.value.trim().toLowerCase()
+  if (!q) return allEnrollments.value.slice(0, 15)
+  return allEnrollments.value.filter(i => i._searchStr.includes(q)).slice(0, 25)
+})
+
+const conceptOptions = computed(() => {
+  const sel = selectedEnrollment.value
+  if (!sel) return []
+
+  if (sel.isVerano) {
+    return [
+      {
+        key: 'CURSO_VERANO',
+        tipoPago: 'CURSO_VERANO',
+        label: 'CURSO DE VERANO (Pago Único - Monto Libre)',
+        monto: '',
+        periodo: sel.suggestedPeriodo || `Verano ${new Date().getFullYear()}`,
+        fechaVencimiento: sel.startDateStr || '',
+        disabled: false
+      }
+    ]
+  }
+
+  const options = []
+
+  // Solo ofrecer INSCRIPCIÓN si el taller cobra inscripción y aún no está cubierta
+  if (sel.cobraInscripcion && !sel.hasPaidInscripcion) {
+    const inscPeriodo = getMonthName(sel.startDate, 0)
+    options.push({
+      key: 'INSCRIPCION',
+      tipoPago: 'INSCRIPCION',
+      label: `INSCRIPCIÓN — ${inscPeriodo} (${formatMxn(sel.costoInscripcion)})`,
+      monto: sel.costoInscripcion,
+      periodo: inscPeriodo,
+      fechaVencimiento: sel.startDateStr || '',
+      disabled: false
+    })
+  }
+
+  // Mensualidades generadas según la duración y si cobra o no inscripción (N o N-1)
+  for (const m of (sel.schedule || [])) {
+    options.push({
+      key: `MENSUALIDAD:${m.index}`,
+      tipoPago: 'MENSUALIDAD',
+      label: `Mensualidad ${m.numero} de ${m.total} — ${m.periodo} (${formatMxn(sel.costoMensualidad)})${m.isPaid ? ' ✓ Pagada' : ''}`,
+      monto: sel.costoMensualidad,
+      periodo: m.periodo,
+      fechaVencimiento: m.fechaVencimiento,
+      disabled: Boolean(m.isPaid)
+    })
+  }
+
+  return options
+})
+
+const allConceptsPaid = computed(() => {
+  const sel = selectedEnrollment.value
+  if (!sel || sel.isVerano) return false
+  return conceptOptions.value.length > 0 && conceptOptions.value.every(opt => opt.disabled)
+})
+
+function applyConceptOption(option) {
+  if (!option) return
+  selectedConceptKey.value = option.key
+  form.tipoPago = option.tipoPago
+  form.monto = option.monto
+  form.periodo = option.periodo
+  form.fechaVencimiento = option.fechaVencimiento || ''
+}
+
+function selectDefaultConceptForEnrollment(preferred = null) {
+  const options = conceptOptions.value
+  if (options.length === 0) {
+    selectedConceptKey.value = ''
+    form.tipoPago = ''
+    form.monto = ''
+    form.periodo = ''
+    form.fechaVencimiento = ''
+    return
+  }
+
+  let match = null
+  if (preferred) {
+    if (preferred.tipoPago === 'INSCRIPCION') {
+      match = options.find(o => o.key === 'INSCRIPCION' && !o.disabled)
+    } else if (preferred.tipoPago === 'CURSO_VERANO') {
+      match = options.find(o => o.key === 'CURSO_VERANO' && !o.disabled)
+    } else if (preferred.tipoPago === 'MENSUALIDAD' && preferred.periodo) {
+      match = options.find(
+        o => o.tipoPago === 'MENSUALIDAD' && !o.disabled && o.periodo.toLowerCase() === String(preferred.periodo).toLowerCase()
+      )
+    }
+  }
+
+  const chosen = match || options.find(o => !o.disabled) || options[0]
+  applyConceptOption(chosen)
+}
 
 function applyInitialData() {
   errors.value = {}
@@ -187,34 +238,47 @@ function applyInitialData() {
 
   if (props.initialData) {
     const init = props.initialData
-    const found = filteredEnrollments.value.find(i => i.id === init.inscripcionId) || init.enrollment || null
+    const found =
+      allEnrollments.value.find(i => i.id === init.inscripcionId) ||
+      init.enrollment ||
+      null
+
     selectedEnrollment.value = found
     form.inscripcionId = init.inscripcionId || found?.id || ''
-    form.tipoPago = init.tipoPago || found?.autoTipoPago || 'INSCRIPCION'
-    form.periodo = init.periodo || found?.autoPeriodo || `${new Date().getFullYear()}-1`
-    form.fechaVencimiento = init.fechaVencimiento || found?.autoFechaVencimiento || ''
     form.fechaPago = new Date().toISOString().slice(0, 10)
     form.estado = 'PAGADO'
 
-    if (init.monto !== undefined && init.monto !== null && init.monto !== '') {
-      form.monto = init.monto
+    if (found) {
+      selectDefaultConceptForEnrollment({
+        tipoPago: init.tipoPago,
+        periodo: init.periodo
+      })
+      if (init.tipoPago === 'CURSO_VERANO' && init.monto !== undefined && init.monto !== null && init.monto !== '') {
+        form.monto = init.monto
+      }
+      if (init.fechaVencimiento && !form.fechaVencimiento) {
+        form.fechaVencimiento = init.fechaVencimiento
+      }
     } else {
-      if (form.tipoPago === 'INSCRIPCION') form.monto = 500
-      else if (form.tipoPago === 'MENSUALIDAD') form.monto = 400
-      else if (form.tipoPago === 'RECARGO') form.monto = 150
-      else if (form.tipoPago === 'CURSO_VERANO') form.monto = ''
+      form.tipoPago = init.tipoPago || 'MENSUALIDAD'
+      form.periodo = init.periodo || ''
+      form.fechaVencimiento = init.fechaVencimiento || ''
+      form.monto = init.monto !== undefined && init.monto !== null && init.monto !== ''
+        ? init.monto
+        : (form.tipoPago === 'CURSO_VERANO' ? '' : DEFAULT_COSTO_MENSUALIDAD)
     }
   } else {
     selectedEnrollment.value = null
+    selectedConceptKey.value = ''
     Object.assign(form, {
       inscripcionId: '',
       referencia: '',
-      tipoPago: 'INSCRIPCION',
+      tipoPago: 'MENSUALIDAD',
       periodo: '',
       fechaVencimiento: '',
       fechaPago: new Date().toISOString().slice(0, 10),
       estado: 'PAGADO',
-      monto: 500
+      monto: DEFAULT_COSTO_MENSUALIDAD
     })
   }
   syncNextPaymentFolio()
@@ -226,7 +290,8 @@ watch(
     if (val) {
       applyInitialData()
     }
-  }
+  },
+  { immediate: true }
 )
 
 watch(
@@ -252,41 +317,25 @@ function selectEnrollment(item) {
   form.inscripcionId = item.id
   if (errors.value.inscripcionId) delete errors.value.inscripcionId
 
-  form.tipoPago = item.autoTipoPago
-  form.monto = item.autoMonto
-  form.periodo = item.autoPeriodo
-  form.fechaVencimiento = item.autoFechaVencimiento
   form.estado = 'PAGADO'
   form.fechaPago = new Date().toISOString().slice(0, 10)
+  selectDefaultConceptForEnrollment()
 }
 
 function clearEnrollment() {
   selectedEnrollment.value = null
+  selectedConceptKey.value = ''
   form.inscripcionId = ''
   form.periodo = ''
   form.fechaVencimiento = ''
+  form.monto = DEFAULT_COSTO_MENSUALIDAD
   searchStudent.value = ''
 }
 
 function onPaymentConceptChange() {
-  if (form.tipoPago === 'INSCRIPCION') {
-    form.monto = 500
-    if (selectedEnrollment.value?.startDateStr) {
-      form.fechaVencimiento = selectedEnrollment.value.startDateStr
-      form.periodo = getMonthName(selectedEnrollment.value.startDate, 0)
-    }
-  } else if (form.tipoPago === 'MENSUALIDAD') {
-    form.monto = 400
-    if (selectedEnrollment.value?.startDate) {
-      const nextIdx = 1 + (selectedEnrollment.value.paidMonthsCount || 0)
-      form.periodo = getMonthName(selectedEnrollment.value.startDate, nextIdx)
-      const nextDue = new Date(selectedEnrollment.value.startDate.getFullYear(), selectedEnrollment.value.startDate.getMonth() + nextIdx, 1)
-      form.fechaVencimiento = nextDue.toISOString().slice(0, 10)
-    }
-  } else if (form.tipoPago === 'CURSO_VERANO') {
-    form.monto = ''
-  } else if (form.tipoPago === 'RECARGO') {
-    form.monto = 150
+  const chosen = conceptOptions.value.find(o => o.key === selectedConceptKey.value)
+  if (chosen && !chosen.disabled) {
+    applyConceptOption(chosen)
   }
 }
 
@@ -299,12 +348,21 @@ function blockInvalidNumberKeys(event) {
 function validate() {
   errors.value = {}
   if (!form.inscripcionId) errors.value.inscripcionId = 'Debes buscar y seleccionar un alumno inscrito de la lista.'
-  if (!form.tipoPago) errors.value.tipoPago = 'Selecciona un tipo de pago.'
+  if (allConceptsPaid.value) {
+    errors.value.tipoPago = 'Todas las cuotas configuradas para este taller ya fueron cubiertas.'
+  }
+  if (!form.tipoPago) errors.value.tipoPago = 'Selecciona un concepto de pago.'
+  if (selectedEnrollment.value && !selectedEnrollment.value.isVerano && !selectedEnrollment.value.cobraInscripcion && form.tipoPago === 'INSCRIPCION') {
+    errors.value.tipoPago = 'Este taller no cobra cuota de inscripción.'
+  }
   if (!form.periodo?.trim()) errors.value.periodo = 'El periodo del taller no puede estar vacío.'
-  if (!form.monto || Number(form.monto) <= 0) {
-    errors.value.monto = form.tipoPago === 'CURSO_VERANO'
-      ? 'Ingresa el monto acordado para el curso de verano (mayor a 0).'
-      : 'Ingresa un monto válido mayor a 0.'
+
+  if (form.tipoPago === 'CURSO_VERANO') {
+    if (!form.monto || Number(form.monto) <= 0) {
+      errors.value.monto = 'Ingresa el monto acordado para el curso de verano (mayor a 0).'
+    }
+  } else if (form.monto === '' || form.monto === null || form.monto === undefined || Number(form.monto) < 0) {
+    errors.value.monto = 'Ingresa un monto válido.'
   }
   return Object.keys(errors.value).length === 0
 }
@@ -388,9 +446,16 @@ function handleSubmit() {
                   <strong>{{ selectedEnrollment.alumno }}</strong>
                   <span v-if="selectedEnrollment.matricula" class="tag-badge tag-student">{{ selectedEnrollment.matricula }}</span>
                   <span v-if="selectedEnrollment.isVerano" class="tag-badge" style="background:#e0f2fe; color:#0369a1;">Curso Verano</span>
-                  <span v-else-if="selectedEnrollment.hasPaidInscripcion" class="tag-badge" style="background:#dcfce7; color:#15803d;">Inscripción Pagada</span>
+                  <span v-else-if="!selectedEnrollment.cobraInscripcion" class="tag-badge" data-testid="badge-sin-inscripcion" style="background:#e0f2fe; color:#0369a1;">Sin Inscripción</span>
+                  <span v-else-if="selectedEnrollment.hasPaidInscripcion" class="tag-badge" style="background:#dcfce7; color:#15803d;">Inscripción Cubierta</span>
+                  <span v-else class="tag-badge" data-testid="badge-falta-inscripcion" style="background:#fee2e2; color:#b91c1c;">Falta Inscripción</span>
                 </div>
-                <span>{{ selectedEnrollment.grupo }} · {{ selectedEnrollment.taller || 'Taller Cultural' }}</span>
+                <span>
+                  {{ selectedEnrollment.grupo }} · {{ selectedEnrollment.taller || 'Taller Cultural' }}
+                  <template v-if="!selectedEnrollment.isVerano">
+                    · {{ selectedEnrollment.paidMonthsCount }}/{{ selectedEnrollment.totalMensualidades }} mensualidades pagadas
+                  </template>
+                </span>
               </div>
               <button
                 type="button"
@@ -446,6 +511,7 @@ function handleSubmit() {
                       <strong>{{ item.alumno }}</strong>
                       <span v-if="item.matricula" class="tag-badge tag-student">{{ item.matricula }}</span>
                       <span v-if="item.isVerano" class="tag-badge" style="background:#e0f2fe; color:#0369a1; font-size:10px;">Verano</span>
+                      <span v-else-if="!item.cobraInscripcion" class="tag-badge" style="background:#e0f2fe; color:#0369a1; font-size:10px;">Sin Inscripción</span>
                       <span v-else-if="item.hasPaidInscripcion" class="tag-badge" style="background:#dcfce7; color:#15803d; font-size:10px;">Inscripción Cubierta</span>
                       <span v-else class="tag-badge" style="background:#fee2e2; color:#b91c1c; font-size:10px;">Falta Inscripción</span>
                     </div>
@@ -466,56 +532,62 @@ function handleSubmit() {
             <span v-if="errors.inscripcionId" class="error-text">{{ errors.inscripcionId }}</span>
           </div>
 
+          <div
+            v-if="allConceptsPaid"
+            data-testid="all-concepts-paid-banner"
+            style="margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px;"
+          >
+            <CheckCircle2 :size="16" />
+            <span>Todas las cuotas configuradas para este taller ya fueron cubiertas al 100%.</span>
+          </div>
+
           <div class="form-grid-3">
             <!-- CONCEPTO DE PAGO -->
             <div class="field">
               <label>Concepto de Pago *</label>
-
-              <!-- If student already paid inscription: automatically Mensualidad -->
               <select
-                v-if="selectedEnrollment?.hasPaidInscripcion"
-                v-model="form.tipoPago"
+                v-if="selectedEnrollment"
+                v-model="selectedConceptKey"
+                data-testid="concept-select"
+                :disabled="allConceptsPaid"
                 @change="onPaymentConceptChange"
               >
-                <option value="MENSUALIDAD">MENSUALIDAD ($400.00 MXN - Cuota Fija)</option>
+                <option
+                  v-for="opt in conceptOptions"
+                  :key="opt.key"
+                  :value="opt.key"
+                  :disabled="opt.disabled"
+                >
+                  {{ opt.label }}
+                </option>
               </select>
-
-              <!-- If summer course: automatically Curso de Verano -->
-              <select
-                v-else-if="selectedEnrollment?.isVerano"
-                v-model="form.tipoPago"
-                @change="onPaymentConceptChange"
-              >
-                <option value="CURSO_VERANO">CURSO DE VERANO (Pago Único - Monto Libre)</option>
-              </select>
-
-              <!-- If inscription is not paid: only Inscripción / Verano -->
               <select
                 v-else
-                v-model="form.tipoPago"
-                @change="onPaymentConceptChange"
+                disabled
+                data-testid="concept-select"
               >
-                <option value="INSCRIPCION">INSCRIPCIÓN ($500.00 MXN - Cuota Fija)</option>
-                <option v-if="selectedEnrollment?.isVerano" value="CURSO_VERANO">CURSO DE VERANO (Monto Libre)</option>
+                <option value="">Selecciona primero un alumno...</option>
               </select>
+              <span v-if="errors.tipoPago" class="error-text">{{ errors.tipoPago }}</span>
             </div>
 
             <!-- MONTO -->
             <div class="field">
               <label>
                 Monto a Cobrar ($ MXN) *
-                <span v-if="form.tipoPago === 'INSCRIPCION' || form.tipoPago === 'MENSUALIDAD'" class="badge-tag-fixed">Cuota Fija</span>
+                <span v-if="form.tipoPago === 'INSCRIPCION' || form.tipoPago === 'MENSUALIDAD'" class="badge-tag-fixed">Tarifa del Taller</span>
                 <span v-else-if="form.tipoPago === 'CURSO_VERANO'" class="badge-tag-free">Monto Libre</span>
               </label>
               <input
                 v-model="form.monto"
+                data-testid="monto-input"
                 type="number"
-                min="1"
+                :min="form.tipoPago === 'CURSO_VERANO' ? 1 : 0"
                 max="100000"
                 step="0.01"
                 :readonly="form.tipoPago === 'INSCRIPCION' || form.tipoPago === 'MENSUALIDAD'"
                 :style="(form.tipoPago === 'INSCRIPCION' || form.tipoPago === 'MENSUALIDAD') ? 'background: #f8fafc;' : ''"
-                :placeholder="form.tipoPago === 'CURSO_VERANO' ? 'Ingresa monto libre...' : '500'"
+                :placeholder="form.tipoPago === 'CURSO_VERANO' ? 'Ingresa monto libre...' : '200'"
                 :class="{ 'has-error': errors.monto }"
                 @keydown="blockInvalidNumberKeys"
               />
@@ -523,11 +595,11 @@ function handleSubmit() {
               <small v-if="form.tipoPago === 'CURSO_VERANO'" style="color: #64748b; font-size: 11px; margin-top: 2px;">
                 Define el monto libre acordado por la duración total del curso de verano.
               </small>
-              <small v-else-if="form.tipoPago === 'INSCRIPCION'" style="color: #64748b; font-size: 11px; margin-top: 2px;">
-                Cuota oficial fija de $500.00 MXN para inscripciones regulares.
+              <small v-else-if="form.tipoPago === 'INSCRIPCION' && selectedEnrollment" style="color: #64748b; font-size: 11px; margin-top: 2px;">
+                Cuota de inscripción configurada en este taller ({{ formatMxn(selectedEnrollment.costoInscripcion) }}).
               </small>
-              <small v-else-if="form.tipoPago === 'MENSUALIDAD'" style="color: #64748b; font-size: 11px; margin-top: 2px;">
-                Cuota oficial fija de $400.00 MXN por mes de taller cultural.
+              <small v-else-if="form.tipoPago === 'MENSUALIDAD' && selectedEnrollment" style="color: #64748b; font-size: 11px; margin-top: 2px;">
+                Cuota mensual configurada en este taller ({{ formatMxn(selectedEnrollment.costoMensualidad) }} · {{ selectedEnrollment.totalMensualidades }} mensualidades en el ciclo).
               </small>
             </div>
 
@@ -539,6 +611,7 @@ function handleSubmit() {
               </label>
               <input
                 v-model="form.periodo"
+                data-testid="periodo-input"
                 type="text"
                 readonly
                 placeholder="Se calcula según el inicio del taller..."
@@ -548,7 +621,7 @@ function handleSubmit() {
               <span v-if="errors.periodo" class="error-text">{{ errors.periodo }}</span>
               <small style="color: #64748b; font-size: 11px; margin-top: 2px; display: inline-flex; align-items: center; gap: 4px;">
                 <Lock :size="11" style="flex-shrink: 0;" />
-                <span>Asignado según el inicio del taller.</span>
+                <span>Asignado según el inicio y configuración del taller.</span>
               </small>
             </div>
           </div>
@@ -599,7 +672,7 @@ function handleSubmit() {
           <button
             type="submit"
             class="btn-primary"
-            :disabled="isSaving"
+            :disabled="isSaving || allConceptsPaid"
           >
             {{ isSaving ? 'Guardando...' : 'Registrar Pago' }}
           </button>

@@ -7,6 +7,7 @@ import {
   formatTeacherUsername
 } from '../../../utils/matriculaGenerator.js'
 import { getNextStudentMatricula, getNextTeacherCode } from '../../../services/superAdminService.js'
+import { extractMediaUrl, resolveMediaUrl } from '../../../utils/mediaUrl.js'
 import {
   X,
   ShieldCheck,
@@ -833,7 +834,7 @@ function handleSubmit() {
               <div class="photo-avatar-box">
                 <img
                   v-if="formAdminPerson.fotoUrl"
-                  :src="formAdminPerson.fotoUrl"
+                  :src="resolveMediaUrl(formAdminPerson.fotoUrl)"
                   alt="Foto del usuario"
                   class="photo-preview-img"
                 />
@@ -1005,8 +1006,8 @@ function handleSubmit() {
               <div class="student-photo-section">
                 <div class="photo-avatar-box">
                   <img
-                    v-if="formStudent.fotoUrl"
-                    :src="formStudent.fotoUrl"
+                    v-if="resolveMediaUrl(formStudent.fotoUrl)"
+                    :src="resolveMediaUrl(formStudent.fotoUrl)"
                     alt="Foto del alumno"
                     class="photo-preview-img"
                   />
@@ -1208,8 +1209,8 @@ function handleSubmit() {
               <div class="student-photo-section">
                 <div class="photo-avatar-box">
                   <img
-                    v-if="formTeacher.fotoUrl"
-                    :src="formTeacher.fotoUrl"
+                    v-if="resolveMediaUrl(formTeacher.fotoUrl)"
+                    :src="resolveMediaUrl(formTeacher.fotoUrl)"
                     alt="Foto del docente"
                     class="photo-preview-img"
                   />
@@ -1440,7 +1441,7 @@ function handleSubmit() {
                 <div class="photo-avatar-box">
                   <img
                     v-if="formAdminPerson.fotoUrl"
-                    :src="formAdminPerson.fotoUrl"
+                    :src="resolveMediaUrl(formAdminPerson.fotoUrl)"
                     alt="Foto del usuario"
                     class="photo-preview-img"
                   />

@@ -1,43 +1,55 @@
-import { apiRequest, apiUpload } from './apiService'
+import { apiRequest, apiUpload, apiDownload } from './apiService'
+
+const DATA_ENDPOINTS = {
+  alumnos: '/api/v1/alumnos',
+  docentes: '/api/v1/docentes',
+  cursos: '/api/v1/cursos',
+  ofertas: '/api/v1/ofertas',
+  grupos: '/api/v1/grupos',
+  categorias: '/api/v1/categorias-edad',
+  inscripciones: '/api/v1/inscripciones',
+  pagos: '/api/v1/pagos',
+  asistencias: '/api/v1/asistencias',
+  usuarios: '/api/v1/auth/usuarios',
+  roles: '/api/v1/roles',
+  horarios: '/api/v1/horarios',
+  asignacionesDocentes: '/api/v1/asignaciones-docentes'
+}
 
 const safeFetch = (url) =>
   apiRequest(url)
     .then((res) => (Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : (res || [])))
     .catch((err) => {
       console.warn(`[getSuperAdminData] Fallo al consultar ${url}:`, err?.message || err)
-      return []
+      return null
     })
 
+export async function getSuperAdminModules(keys = []) {
+  const uniqueKeys = [...new Set((keys || []).filter((key) => Boolean(DATA_ENDPOINTS[key])))]
+  if (uniqueKeys.length === 0) return {}
+
+  const entries = await Promise.all(
+    uniqueKeys.map(async (key) => [key, await safeFetch(DATA_ENDPOINTS[key])])
+  )
+
+  const patch = {}
+  for (const [key, value] of entries) {
+    if (value !== null) {
+      patch[key] = value
+    }
+  }
+  return patch
+}
+
 export function getSuperAdminData() {
-  return Promise.all([
-    safeFetch('/api/v1/alumnos'),
-    safeFetch('/api/v1/docentes'),
-    safeFetch('/api/v1/cursos'),
-    safeFetch('/api/v1/ofertas'),
-    safeFetch('/api/v1/grupos'),
-    safeFetch('/api/v1/categorias-edad'),
-    safeFetch('/api/v1/inscripciones'),
-    safeFetch('/api/v1/pagos'),
-    safeFetch('/api/v1/asistencias'),
-    safeFetch('/api/v1/auth/usuarios'),
-    safeFetch('/api/v1/roles'),
-    safeFetch('/api/v1/horarios'),
-    safeFetch('/api/v1/asignaciones-docentes')
-  ]).then(([alumnos, docentes, cursos, ofertas, grupos, categorias, inscripciones, pagos, asistencias, usuarios, roles, horarios, asignacionesDocentes]) => ({
-    alumnos: alumnos || [],
-    docentes: docentes || [],
-    cursos: cursos || [],
-    ofertas: ofertas || [],
-    grupos: grupos || [],
-    categorias: categorias || [],
-    inscripciones: inscripciones || [],
-    pagos: pagos || [],
-    asistencias: asistencias || [],
-    usuarios: usuarios || [],
-    roles: roles || [],
-    horarios: horarios || [],
-    asignacionesDocentes: asignacionesDocentes || []
-  }))
+  const keys = Object.keys(DATA_ENDPOINTS)
+  return Promise.all(keys.map((key) => safeFetch(DATA_ENDPOINTS[key]))).then((results) => {
+    const payload = {}
+    keys.forEach((key, idx) => {
+      payload[key] = results[idx]
+    })
+    return payload
+  })
 }
 
 // Alumnos
@@ -54,6 +66,14 @@ export function updateStudent(id, student) {
 }
 
 export function deactivateStudent(id) {
+  return apiRequest(`/api/v1/alumnos/${id}/desactivar`, { method: 'PATCH' })
+}
+
+export function activateStudent(id) {
+  return apiRequest(`/api/v1/alumnos/${id}/activar`, { method: 'PATCH' })
+}
+
+export function deleteStudent(id) {
   return apiRequest(`/api/v1/alumnos/${id}`, { method: 'DELETE' })
 }
 
@@ -67,6 +87,16 @@ export function generateStudentCredential(id) {
 
 export function generateStudentUser(id, request) {
   return apiRequest(`/api/v1/alumnos/${id}/usuario`, { method: 'POST', body: JSON.stringify(request) })
+}
+
+export function importStudentsFile(file) {
+  const formData = new FormData()
+  formData.append('archivo', file)
+  return apiUpload('/api/v1/alumnos/importacion', formData)
+}
+
+export function downloadStudentsImportTemplate(formato = 'xlsx') {
+  return apiDownload(`/api/v1/alumnos/importacion/plantilla?formato=${encodeURIComponent(formato)}`)
 }
 
 // Docentes
@@ -83,11 +113,24 @@ export function updateTeacher(id, teacher) {
 }
 
 export function deactivateTeacher(id) {
-  return apiRequest(`/api/v1/docentes/${id}`, { method: 'DELETE' })
+  return apiRequest(`/api/v1/docentes/${id}/desactivar`, { method: 'PATCH' })
 }
 
 export function assignTeacherToGroup(assignment) {
   return apiRequest('/api/v1/asignaciones-docentes', { method: 'POST', body: JSON.stringify(assignment) })
+}
+
+export function syncGroupTeachers(grupoId, payload) {
+  return apiRequest(`/api/v1/asignaciones-docentes/grupo/${grupoId}/docentes`, {
+    method: 'PUT',
+    body: JSON.stringify(payload)
+  })
+}
+
+export function removeTeacherFromGroup(grupoId, docenteId) {
+  return apiRequest(`/api/v1/asignaciones-docentes/grupo/${grupoId}/docente/${docenteId}`, {
+    method: 'DELETE'
+  })
 }
 
 export function getTeacherAssignmentsByGroup(grupoId) {
@@ -115,6 +158,10 @@ export function updateAgeCategory(id, category) {
   return apiRequest(`/api/v1/categorias-edad/${id}`, { method: 'PUT', body: JSON.stringify(category) })
 }
 
+export function deleteAgeCategory(id) {
+  return apiRequest(`/api/v1/categorias-edad/${id}`, { method: 'DELETE' })
+}
+
 export function createOffer(offer) {
   return apiRequest('/api/v1/ofertas', { method: 'POST', body: JSON.stringify(offer) })
 }
@@ -129,6 +176,10 @@ export function createGroup(group) {
 
 export function updateGroup(id, group) {
   return apiRequest(`/api/v1/grupos/${id}`, { method: 'PUT', body: JSON.stringify(group) })
+}
+
+export function getGroupDetail(grupoId) {
+  return apiRequest(`/api/v1/grupos/${grupoId}/detalle`)
 }
 
 // Horarios
@@ -194,6 +245,14 @@ export function createUser(user) {
 }
 
 export function deactivateUser(id) {
+  return apiRequest(`/api/v1/auth/usuarios/${id}/desactivar`, { method: 'PATCH' })
+}
+
+export function activateUser(id) {
+  return apiRequest(`/api/v1/auth/usuarios/${id}/activar`, { method: 'PATCH' })
+}
+
+export function deleteUser(id) {
   return apiRequest(`/api/v1/auth/usuarios/${id}`, { method: 'DELETE' })
 }
 
@@ -352,3 +411,16 @@ export function sendTestEmailTemplate(email) {
     body: JSON.stringify({ email })
   })
 }
+
+// Bitácora de Actividad con trazabilidad de usuario responsable
+export function getBitacoraEvents(params = {}) {
+  const query = new URLSearchParams()
+  if (params.modulo && params.modulo !== 'TODOS') query.set('modulo', params.modulo)
+  if (params.accion && params.accion !== 'ALL') query.set('accion', params.accion)
+  if (params.q && String(params.q).trim()) query.set('q', String(params.q).trim())
+  const qs = query.toString()
+  return apiRequest(`/api/v1/bitacora${qs ? `?${qs}` : ''}`).then((res) =>
+    Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : []
+  )
+}
+

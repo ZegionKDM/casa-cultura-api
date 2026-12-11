@@ -1,197 +1,282 @@
 import { describe, it, expect } from 'vitest'
+import {
+  analyzeEnrollmentPayments,
+  buildBillingSummary,
+  buildMensualidadSchedule,
+  calculateDurationMonths,
+  resolvePaymentAmount
+} from '../../../utils/workshopBilling.js'
 
-describe('Reglas de Clasificación de Pagos e Inscripciones', () => {
-  function classifyEnrollment({
-    isVerano = false,
-    hasPaidInscripcion = false,
-    paidMonthsCount = 0,
-    totalMonths = 6,
-    elapsedTotalMonths = 1,
-    daysToNextDue = 15,
-    hasPaidVerano = false,
-    startDateStr = '2026-11-01'
-  }) {
-    const startDate = new Date(startDateStr + 'T00:00:00')
-    const totalMensualidades = Math.max(1, totalMonths - 1)
-    const elapsedMensualidades = Math.max(0, elapsedTotalMonths - 1)
-
-    if (isVerano) {
-      if (hasPaidVerano) {
-        return {
-          apartado: 'AL_CORRIENTE',
-          statusCode: 'PAGADO_COMPLETO',
-          isHighlightedYellow: false
-        }
-      } else {
-        return {
-          apartado: 'PENDIENTES',
-          statusCode: 'PENDIENTE_VERANO',
-          esMontoLibre: true,
-          isHighlightedYellow: false
-        }
-      }
-    }
-
-    // Regular Workshop
-    if (!hasPaidInscripcion) {
-      const overdueMensualidades = Math.max(0, elapsedMensualidades - paidMonthsCount)
-      return {
-        apartado: 'PENDIENTES',
-        statusCode: 'INSCRIPCION_PENDIENTE',
-        monto: 500 + (overdueMensualidades * 400),
-        esCuotaFija: true,
-        isHighlightedYellow: false,
-        nextDueDate: startDate.toISOString().slice(0, 10)
-      }
-    }
-
-    // Inscription is paid (Month 1 covered). Check monthly fees (totalMensualidades = totalMonths - 1):
-    if (paidMonthsCount < elapsedMensualidades) {
-      const overdueMonths = elapsedMensualidades - paidMonthsCount
-      const unpaidMonthIndex = 1 + paidMonthsCount
-      const nextDue = new Date(startDate.getFullYear(), startDate.getMonth() + unpaidMonthIndex, 1)
-      return {
-        apartado: 'PENDIENTES',
-        statusCode: 'MENSUALIDAD_ATRASADA',
-        monto: overdueMonths * 400,
-        esCuotaFija: true,
-        isHighlightedYellow: false,
-        nextDueDate: nextDue.toISOString().slice(0, 10)
-      }
-    }
-
-    if (paidMonthsCount >= totalMensualidades) {
-      return {
-        apartado: 'AL_CORRIENTE',
-        statusCode: 'PAGADO_COMPLETO',
-        isHighlightedYellow: false,
-        totalMensualidades
-      }
-    }
-
-    // Up to date with past months: next monthly fee due
-    const nextMonthIndex = 1 + paidMonthsCount
-    const nextDue = new Date(startDate.getFullYear(), startDate.getMonth() + nextMonthIndex, 1)
-
-    if (daysToNextDue <= 7) {
-      return {
-        apartado: 'AL_CORRIENTE',
-        statusCode: 'PROXIMO_A_VENCER',
-        isHighlightedYellow: true,
-        monto: 400,
-        nextDueDate: nextDue.toISOString().slice(0, 10),
-        totalMensualidades
-      }
-    }
-
-    return {
-      apartado: 'AL_CORRIENTE',
-      statusCode: 'AL_CORRIENTE',
-      isHighlightedYellow: false,
-      monto: 400,
-      nextDueDate: nextDue.toISOString().slice(0, 10),
-      totalMensualidades
-    }
+describe('Reglas de Clasificación y Tarifas Dinámicas por Taller', () => {
+  const baseAlumno = {
+    id: 10,
+    nombre: 'María',
+    apellidoPaterno: 'López',
+    apellidoMaterno: 'Cruz',
+    matricula: 'ALU-2026-0001'
+  }
+  const baseCurso = { id: 1, nombre: 'Pintura Infantil' }
+  const baseGrupo = { id: 100, ofertaId: 50, nombreGrupo: 'Grupo A' }
+  const baseInscripcion = {
+    id: 500,
+    alumnoId: 10,
+    grupoId: 100,
+    fechaInscripcion: '2026-01-01',
+    estado: 'ACTIVA'
   }
 
-  function canNotify(item) {
-    return (
-      item.statusCode === 'PROXIMO_A_VENCER' ||
-      item.statusCode === 'MENSUALIDAD_ATRASADA' ||
-      item.statusCode === 'INSCRIPCION_PENDIENTE' ||
-      item.statusCode === 'PENDIENTE_VERANO'
-    )
-  }
+  it('calcula duración inclusiva en meses correctamente (Ene-Jun = 6 meses)', () => {
+    expect(calculateDurationMonths('2026-01-01', '2026-06-30')).toBe(6)
+    expect(calculateDurationMonths('2026-03-01', '2026-05-31')).toBe(3)
+    expect(calculateDurationMonths('2026-01-01', '2026-01-31')).toBe(1)
+  })
 
-  it('asigna a Pendientes y Adeudos cuando falta pagar inscripción ($500 fijo)', () => {
-    const res = classifyEnrollment({ hasPaidInscripcion: false, elapsedTotalMonths: 1 })
+  it('genera resumen claro cuando SÍ cobra inscripción ($300 + 5 mensualidades de $200)', () => {
+    const summary = buildBillingSummary({
+      fechaInicio: '2026-01-01',
+      fechaFin: '2026-06-30',
+      cobraInscripcion: true,
+      costoInscripcion: 300,
+      costoMensualidad: 200
+    })
+    expect(summary.totalMonths).toBe(6)
+    expect(summary.totalMensualidades).toBe(5)
+    expect(summary.totalCiclo).toBe(1300)
+    expect(summary.text).toContain('Duración: 6 meses')
+    expect(summary.text).toContain('1 Inscripción ($300.00)')
+    expect(summary.text).toContain('5 mensualidades ($200.00)')
+  })
+
+  it('genera resumen claro cuando NO cobra inscripción (6 mensualidades de $200)', () => {
+    const summary = buildBillingSummary({
+      fechaInicio: '2026-01-01',
+      fechaFin: '2026-06-30',
+      cobraInscripcion: false,
+      costoInscripcion: 0,
+      costoMensualidad: 200
+    })
+    expect(summary.totalMonths).toBe(6)
+    expect(summary.totalMensualidades).toBe(6)
+    expect(summary.totalCiclo).toBe(1200)
+    expect(summary.text).toContain('Duración: 6 meses')
+    expect(summary.text).toContain('6 mensualidades de $200.00 MXN')
+  })
+
+  it('taller CON inscripción pendiente calcula adeudo dinámico ($300) y 5 mensualidades restantes', () => {
+    const oferta = {
+      id: 50,
+      cursoId: 1,
+      tipo: 'SEMESTRAL',
+      fechaInicio: '2026-01-01',
+      fechaFin: '2026-06-30',
+      cobraInscripcion: true,
+      costoInscripcion: 300,
+      costoMensualidad: 200
+    }
+    const res = analyzeEnrollmentPayments({
+      inscripcion: baseInscripcion,
+      alumno: baseAlumno,
+      grupo: baseGrupo,
+      oferta,
+      curso: baseCurso,
+      pagos: [],
+      now: new Date(2026, 0, 10)
+    })
+
     expect(res.apartado).toBe('PENDIENTES')
     expect(res.statusCode).toBe('INSCRIPCION_PENDIENTE')
-    expect(res.monto).toBe(500)
-    expect(res.esCuotaFija).toBe(true)
-    expect(res.nextDueDate).toBe('2026-11-01')
-  })
-
-  it('calcula correctamente 5 mensualidades para un taller de 6 meses (Mes 1 es Inscripción)', () => {
-    const res = classifyEnrollment({ hasPaidInscripcion: true, paidMonthsCount: 0, totalMonths: 6, elapsedTotalMonths: 1 })
+    expect(res.suggestedTipoPago).toBe('INSCRIPCION')
+    expect(res.suggestedMonto).toBe(300)
+    expect(res.montoCalculado).toBe(300)
     expect(res.totalMensualidades).toBe(5)
+    expect(res.schedule).toHaveLength(5)
+    expect(res.nextDueDateString).toBe('2026-01-01')
   })
 
-  it('cuando se paga la inscripción de noviembre, el siguiente vencimiento es 1 de diciembre (no enero)', () => {
-    const res = classifyEnrollment({
-      hasPaidInscripcion: true,
-      paidMonthsCount: 0, // 0 mensualidades pagadas, solo inscripción
-      totalMonths: 6,
-      elapsedTotalMonths: 1, // Noviembre
-      daysToNextDue: 20,
-      startDateStr: '2026-11-01'
+  it('taller CON inscripción pagada en enero fija el próximo corte al 1 de febrero con cuota de $200', () => {
+    const oferta = {
+      id: 50,
+      cursoId: 1,
+      tipo: 'SEMESTRAL',
+      fechaInicio: '2026-01-01',
+      fechaFin: '2026-06-30',
+      cobraInscripcion: true,
+      costoInscripcion: 300,
+      costoMensualidad: 200
+    }
+    const res = analyzeEnrollmentPayments({
+      inscripcion: baseInscripcion,
+      alumno: baseAlumno,
+      grupo: baseGrupo,
+      oferta,
+      curso: baseCurso,
+      pagos: [
+        { id: 1, inscripcionId: 500, tipoPago: 'INSCRIPCION', monto: 300, estado: 'PAGADO', periodo: 'Enero 2026' }
+      ],
+      now: new Date(2026, 0, 10)
     })
+
     expect(res.apartado).toBe('AL_CORRIENTE')
     expect(res.statusCode).toBe('AL_CORRIENTE')
-    expect(res.nextDueDate).toBe('2026-12-01') // 1 de diciembre!
+    expect(res.suggestedTipoPago).toBe('MENSUALIDAD')
+    expect(res.suggestedMonto).toBe(200)
+    expect(res.nextDueDateString).toBe('2026-02-01')
+    expect(res.isHighlightedYellow).toBe(false)
   })
 
-  it('asigna a Pendientes y Adeudos cuando la mensualidad está retrasada ($400 fijo)', () => {
-    // Mes 3 del taller (Enero). Inscription pagada. elapsedTotalMonths = 3 => elapsedMensualidades = 2.
-    // paidMonthsCount = 0 => 2 mensualidades retrasadas = $800
-    const res = classifyEnrollment({ hasPaidInscripcion: true, paidMonthsCount: 0, elapsedTotalMonths: 3, totalMonths: 6 })
-    expect(res.apartado).toBe('PENDIENTES')
+  it('taller SIN inscripción NO exige inscripción, genera 6 mensualidades y sugiere MENSUALIDAD de $200 desde el mes 1', () => {
+    const oferta = {
+      id: 50,
+      cursoId: 1,
+      tipo: 'SEMESTRAL',
+      fechaInicio: '2026-01-01',
+      fechaFin: '2026-06-30',
+      cobraInscripcion: false,
+      costoInscripcion: 0,
+      costoMensualidad: 200
+    }
+    const res = analyzeEnrollmentPayments({
+      inscripcion: baseInscripcion,
+      alumno: baseAlumno,
+      grupo: baseGrupo,
+      oferta,
+      curso: baseCurso,
+      pagos: [],
+      now: new Date(2026, 0, 10)
+    })
+
+    expect(res.cobraInscripcion).toBe(false)
+    expect(res.totalMensualidades).toBe(6)
+    expect(res.schedule).toHaveLength(6)
     expect(res.statusCode).toBe('MENSUALIDAD_ATRASADA')
-    expect(res.monto).toBe(800)
+    expect(res.suggestedTipoPago).toBe('MENSUALIDAD')
+    expect(res.suggestedMonto).toBe(200)
+    expect(res.montoCalculado).toBe(200)
+    expect(res.nextDueDateString).toBe('2026-01-01')
   })
 
-  it('asigna a Pendientes con monto libre para curso de verano pendiente', () => {
-    const res = classifyEnrollment({ isVerano: true, hasPaidVerano: false })
-    expect(res.apartado).toBe('PENDIENTES')
-    expect(res.statusCode).toBe('PENDIENTE_VERANO')
-    expect(res.esMontoLibre).toBe(true)
-  })
+  it('taller SIN inscripción con 1a mensualidad pagada y 5 días antes del 2o corte muestra alerta amarilla con tarifa personalizada ($250)', () => {
+    const oferta = {
+      id: 50,
+      cursoId: 1,
+      tipo: 'SEMESTRAL',
+      fechaInicio: '2026-01-01',
+      fechaFin: '2026-06-30',
+      cobraInscripcion: false,
+      costoInscripcion: 0,
+      costoMensualidad: 250
+    }
+    const res = analyzeEnrollmentPayments({
+      inscripcion: baseInscripcion,
+      alumno: baseAlumno,
+      grupo: baseGrupo,
+      oferta,
+      curso: baseCurso,
+      pagos: [
+        { id: 1, inscripcionId: 500, tipoPago: 'MENSUALIDAD', monto: 250, estado: 'PAGADO', periodo: 'Enero 2026' }
+      ],
+      now: new Date(2026, 0, 27) // 5 días antes del 1 de febrero
+    })
 
-  it('asigna a Al Día con resaltado AMARILLO cuando faltan 7 días o menos para el próximo corte', () => {
-    const res = classifyEnrollment({ hasPaidInscripcion: true, paidMonthsCount: 0, elapsedTotalMonths: 1, daysToNextDue: 5 })
     expect(res.apartado).toBe('AL_CORRIENTE')
     expect(res.statusCode).toBe('PROXIMO_A_VENCER')
     expect(res.isHighlightedYellow).toBe(true)
-    expect(res.monto).toBe(400)
+    expect(res.suggestedMonto).toBe(250)
+    expect(res.nextDueDateString).toBe('2026-02-01')
   })
 
-  it('asigna a Al Día verde cuando faltan más de 7 días para el próximo corte', () => {
-    const res = classifyEnrollment({ hasPaidInscripcion: true, paidMonthsCount: 0, elapsedTotalMonths: 1, daysToNextDue: 20 })
-    expect(res.apartado).toBe('AL_CORRIENTE')
-    expect(res.statusCode).toBe('AL_CORRIENTE')
-    expect(res.isHighlightedYellow).toBe(false)
+  it('marca ciclo completo al cubrir las 6 mensualidades en taller sin inscripción y las 5 en taller con inscripción', () => {
+    const ofertaSin = {
+      id: 50,
+      cursoId: 1,
+      tipo: 'SEMESTRAL',
+      fechaInicio: '2026-01-01',
+      fechaFin: '2026-06-30',
+      cobraInscripcion: false,
+      costoInscripcion: 0,
+      costoMensualidad: 200
+    }
+    const pagos6 = Array.from({ length: 6 }, (_, idx) => ({
+      id: idx + 1,
+      inscripcionId: 500,
+      tipoPago: 'MENSUALIDAD',
+      monto: 200,
+      estado: 'PAGADO'
+    }))
+
+    const resSin = analyzeEnrollmentPayments({
+      inscripcion: baseInscripcion,
+      alumno: baseAlumno,
+      grupo: baseGrupo,
+      oferta: ofertaSin,
+      curso: baseCurso,
+      pagos: pagos6,
+      now: new Date(2026, 5, 15)
+    })
+    expect(resSin.statusCode).toBe('PAGADO_COMPLETO')
+
+    const ofertaCon = { ...ofertaSin, cobraInscripcion: true, costoInscripcion: 300 }
+    const pagosCon = [
+      { id: 1, inscripcionId: 500, tipoPago: 'INSCRIPCION', monto: 300, estado: 'PAGADO' },
+      ...Array.from({ length: 5 }, (_, idx) => ({
+        id: idx + 2,
+        inscripcionId: 500,
+        tipoPago: 'MENSUALIDAD',
+        monto: 200,
+        estado: 'PAGADO'
+      }))
+    ]
+    const resCon = analyzeEnrollmentPayments({
+      inscripcion: baseInscripcion,
+      alumno: baseAlumno,
+      grupo: baseGrupo,
+      oferta: ofertaCon,
+      curso: baseCurso,
+      pagos: pagosCon,
+      now: new Date(2026, 5, 15)
+    })
+    expect(resCon.statusCode).toBe('PAGADO_COMPLETO')
   })
 
-  it('asigna a Al Día como Pagado Completo cuando cubre las 5 mensualidades (total 6 meses - 1)', () => {
-    const res = classifyEnrollment({ hasPaidInscripcion: true, paidMonthsCount: 5, totalMonths: 6, elapsedTotalMonths: 6 })
-    expect(res.apartado).toBe('AL_CORRIENTE')
-    expect(res.statusCode).toBe('PAGADO_COMPLETO')
-    expect(res.isHighlightedYellow).toBe(false)
+  it('asigna a Pendientes con monto libre para curso de verano pendiente', () => {
+    const ofertaVerano = {
+      id: 50,
+      cursoId: 1,
+      tipo: 'CURSO DE VERANO',
+      fechaInicio: '2026-07-01',
+      fechaFin: '2026-08-15'
+    }
+    const res = analyzeEnrollmentPayments({
+      inscripcion: baseInscripcion,
+      alumno: baseAlumno,
+      grupo: baseGrupo,
+      oferta: ofertaVerano,
+      curso: baseCurso,
+      pagos: [],
+      now: new Date(2026, 6, 5)
+    })
+    expect(res.apartado).toBe('PENDIENTES')
+    expect(res.statusCode).toBe('PENDIENTE_VERANO')
+    expect(res.esCuotaFija).toBe(false)
   })
 
-  describe('Reglas de Notificación Manual Individual por Correo', () => {
-    it('permite notificar a los alumnos que aún no han pagado la inscripción', () => {
-      expect(canNotify({ statusCode: 'INSCRIPCION_PENDIENTE' })).toBe(true)
+  it('buildMensualidadSchedule marca correctamente los meses pagados y resolvePaymentAmount usa tarifas del taller', () => {
+    const schedule = buildMensualidadSchedule({
+      startDate: new Date(2026, 0, 1),
+      totalMonths: 6,
+      cobraInscripcion: false,
+      paidMensualidades: [{ periodo: 'Enero 2026' }]
     })
+    expect(schedule).toHaveLength(6)
+    expect(schedule[0].isPaid).toBe(true)
+    expect(schedule[1].isPaid).toBe(false)
 
-    it('permite notificar a los alumnos con pagos de mensualidades que ya vencieron', () => {
-      expect(canNotify({ statusCode: 'MENSUALIDAD_ATRASADA' })).toBe(true)
-    })
-
-    it('permite notificar a los alumnos con cuotas próximas a vencer (≤ 7 días)', () => {
-      expect(canNotify({ statusCode: 'PROXIMO_A_VENCER' })).toBe(true)
-    })
-
-    it('permite notificar cuotas pendientes de curso de verano', () => {
-      expect(canNotify({ statusCode: 'PENDIENTE_VERANO' })).toBe(true)
-    })
-
-    it('NO permite notificar a alumnos al corriente con más de 7 días antes del corte', () => {
-      expect(canNotify({ statusCode: 'AL_CORRIENTE' })).toBe(false)
-    })
-
-    it('NO permite notificar a alumnos con ciclo pagado completo', () => {
-      expect(canNotify({ statusCode: 'PAGADO_COMPLETO' })).toBe(false)
-    })
+    const resolved = resolvePaymentAmount(
+      { inscripcionId: 500, tipoPago: 'MENSUALIDAD', monto: null },
+      [{ id: 50, cobraInscripcion: false, costoInscripcion: 0, costoMensualidad: 225 }],
+      [baseGrupo],
+      [baseInscripcion]
+    )
+    expect(resolved).toBe(225)
   })
 })

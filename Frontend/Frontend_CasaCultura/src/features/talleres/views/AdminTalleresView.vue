@@ -15,16 +15,22 @@ import ScheduleGroupModal from '../components/ScheduleGroupModal.vue'
 import AssignTeacherGroupModal from '../components/AssignTeacherGroupModal.vue'
 import CategoriaModal from '../components/CategoriaModal.vue'
 import CursoEditModal from '../components/CursoEditModal.vue'
+import GrupoDetalleModal from '../components/GrupoDetalleModal.vue'
 import {
   createCourse,
   updateCourse,
   createOffer,
+  updateOffer,
   createGroup,
+  updateGroup,
   createSchedule,
   createSchedulesBatch,
-  assignTeacherToGroup,
-  createAgeCategory
+  syncGroupTeachers,
+  createAgeCategory,
+  updateAgeCategory,
+  deleteAgeCategory
 } from '../../../services/superAdminService.js'
+import { formatAgeCategoryLabel } from '../../../utils/mediaUrl.js'
 
 const { data, showToast, loadAllData } = useAdminData()
 
@@ -35,7 +41,9 @@ const treeViewRef = ref(null)
 // Modals state
 const showWizardModal = ref(false)
 const showGroupModal = ref(false)
+const groupModalMode = ref('create')
 const selectedCourseForGroup = ref(null)
+const selectedGroupForEdit = ref(null)
 
 const showScheduleModal = ref(false)
 const selectedGroupForSchedule = ref(null)
@@ -45,6 +53,10 @@ const showAssignModal = ref(false)
 const selectedGroupForAssign = ref(null)
 const selectedCourseNameForAssign = ref('')
 
+const showGroupDetailModal = ref(false)
+const selectedGroupIdForDetail = ref(null)
+const selectedGroupFallback = ref(null)
+
 const showCategoryModal = ref(false)
 const showEditCourseModal = ref(false)
 const selectedCourseForEdit = ref(null)
@@ -53,7 +65,11 @@ const selectedCourseForEdit = ref(null)
 const workshopStats = computed(() => {
   const totalCourses = data.cursos?.length || 0
   const totalGroups = data.grupos?.length || 0
-  const assignedTeachersCount = new Set((data.asignacionesDocentes || []).map(a => a.docenteId)).size
+  const teacherIds = new Set((data.asignacionesDocentes || []).filter(a => a.activo !== false).map(a => a.docenteId))
+  ;(data.grupos || []).forEach(g => {
+    ;(g.docenteIds || []).forEach(id => teacherIds.add(id))
+  })
+  const assignedTeachersCount = teacherIds.size
   const totalStudents = data.inscripciones?.length || 0
   return { totalCourses, totalGroups, assignedTeachersCount, totalStudents }
 })
@@ -74,17 +90,38 @@ const workshopsWithHierarchy = computed(() => {
     ).map(grupo => {
       const categoria = (data.categorias || []).find(c => c.id === grupo.categoriaId) || { nombre: grupo.categoria || 'General' }
 
-      const asignacion = (data.asignacionesDocentes || [])
-        .filter(a => a.grupoId === grupo.id)
-        .sort((a, b) => b.id - a.id)[0]
+      const asignacionesGrupo = (data.asignacionesDocentes || [])
+        .filter(a => a.grupoId === grupo.id && a.activo !== false)
+        .sort((a, b) => b.id - a.id)
 
-      let docente = null
-      if (asignacion) {
-        docente = (data.docentes || []).find(d => d.id === asignacion.docenteId) || {
-          id: asignacion.docenteId,
-          nombre: asignacion.docente || asignacion.nombreDocente || 'Docente Asignado'
-        }
+      const docentesMap = new Map()
+
+      if (Array.isArray(grupo.docentes)) {
+        grupo.docentes.forEach(docSummary => {
+          if (!docSummary?.id) return
+          const fullDoc = (data.docentes || []).find(d => d.id === docSummary.id)
+          docentesMap.set(docSummary.id, fullDoc || {
+            id: docSummary.id,
+            nombre: docSummary.nombreCompleto || 'Docente Asignado',
+            nombreCompleto: docSummary.nombreCompleto,
+            especialidad: docSummary.especialidad || 'Docente de Taller'
+          })
+        })
       }
+
+      asignacionesGrupo.forEach(asig => {
+        if (!asig?.docenteId || docentesMap.has(asig.docenteId)) return
+        const fullDoc = (data.docentes || []).find(d => d.id === asig.docenteId)
+        docentesMap.set(asig.docenteId, fullDoc || {
+          id: asig.docenteId,
+          nombre: asig.docente || asig.nombreDocente || 'Docente Asignado',
+          nombreCompleto: asig.docente || asig.nombreDocente || 'Docente Asignado'
+        })
+      })
+
+      const docentesAsignados = Array.from(docentesMap.values())
+      const asignacion = asignacionesGrupo[0] || null
+      const docente = docentesAsignados[0] || null
 
       const horarios = (data.horarios || []).filter(h => h.grupoId === grupo.id)
       const inscritos = (data.inscripciones || []).filter(i => i.grupoId === grupo.id)
@@ -92,8 +129,9 @@ const workshopsWithHierarchy = computed(() => {
       return {
         ...grupo,
         categoriaObj: categoria,
-        categoriaNombre: categoria.nombre || 'General',
+        categoriaNombre: formatAgeCategoryLabel(categoria) || 'General',
         docenteAsignado: docente,
+        docentesAsignados,
         asignacionActual: asignacion,
         horariosList: horarios,
         totalInscritos: inscritos.length,
@@ -118,7 +156,11 @@ const workshopsWithHierarchy = computed(() => {
     const matchGroup = c.grupos.some(g =>
       g.nombreGrupo?.toLowerCase().includes(q) ||
       g.categoriaNombre?.toLowerCase().includes(q) ||
-      (g.docenteAsignado && `${g.docenteAsignado.nombre} ${g.docenteAsignado.apellidoPaterno || ''}`.toLowerCase().includes(q))
+      (g.docentesAsignados || []).some(doc =>
+        `${doc.nombre || ''} ${doc.apellidoPaterno || ''} ${doc.apellidoMaterno || ''} ${doc.nombreCompleto || ''}`
+          .toLowerCase()
+          .includes(q)
+      )
     )
     return matchCourse || matchGroup
   })
@@ -134,8 +176,58 @@ function collapseAll() {
 
 // Modal open handlers
 function openAddGroup(course) {
+  groupModalMode.value = 'create'
   selectedCourseForGroup.value = course
+  selectedGroupForEdit.value = null
   showGroupModal.value = true
+}
+
+function openEditGroup(group, course) {
+  groupModalMode.value = 'edit'
+  selectedCourseForGroup.value = course
+  selectedGroupForEdit.value = group
+  showGroupModal.value = true
+}
+
+function openGroupDetail(group, course) {
+  const oferta = (course?.ofertas || []).find(o => o.id === group.ofertaId) || course?.ofertaActual || null
+  const alumnosFallback = (group.inscripcionesList || []).map(ins => {
+    const alumno = (data.alumnos || []).find(a => a.id === ins.alumnoId)
+    return {
+      inscripcionId: ins.id,
+      alumnoId: ins.alumnoId,
+      matricula: alumno?.matricula || ins.matricula || '',
+      nombreCompleto: alumno
+        ? `${alumno.nombre || ''} ${alumno.apellidoPaterno || ''} ${alumno.apellidoMaterno || ''}`.trim()
+        : (ins.alumno || ins.nombreAlumno || 'Alumno'),
+      fotoUrl: alumno?.fotoUrl || null,
+      estado: ins.estado || 'ACTIVA',
+      fechaInscripcion: ins.fechaInscripcion || null
+    }
+  })
+
+  selectedGroupFallback.value = {
+    id: group.id,
+    nombreGrupo: group.nombreGrupo,
+    tallerNombre: course?.nombre || group.curso || '',
+    cicloTipo: oferta?.tipo || group.oferta || '',
+    cicloFechaInicio: oferta?.fechaInicio || null,
+    cicloFechaFin: oferta?.fechaFin || null,
+    categoriaNombre: group.categoriaObj?.nombre || group.categoria || 'General',
+    edadMinima: group.categoriaObj?.edadMinima ?? null,
+    edadMaxima: group.categoriaObj?.edadMaxima ?? null,
+    docentes: (group.docentesAsignados || []).map(d => ({
+      id: d.id,
+      codigo: d.codigo || d.codigoEmpleado || '',
+      nombreCompleto: d.nombreCompleto || `${d.nombre || ''} ${d.apellidoPaterno || ''} ${d.apellidoMaterno || ''}`.trim(),
+      especialidad: d.especialidad || '',
+      fotoUrl: d.fotoUrl || null
+    })),
+    horarios: group.horariosList || [],
+    alumnos: alumnosFallback
+  }
+  selectedGroupIdForDetail.value = group.id
+  showGroupDetailModal.value = true
 }
 
 function openEditCourse(course) {
@@ -166,22 +258,29 @@ async function handleCreateFullWorkshop(payload) {
       cursoId: Number(courseId),
       tipo: payload.tipoOferta.trim(),
       fechaInicio: payload.fechaInicio,
-      fechaFin: payload.fechaFin
+      fechaFin: payload.fechaFin,
+      cobraInscripcion: payload.cobraInscripcion !== undefined ? Boolean(payload.cobraInscripcion) : true,
+      costoInscripcion: payload.cobraInscripcion === false ? 0 : Number(payload.costoInscripcion ?? 300),
+      costoMensualidad: Number(payload.costoMensualidad ?? 200)
     })
     const offerId = createdOffer.id || createdOffer.data?.id
 
     if (payload.crearGrupoInicial) {
+      const docenteIds = Array.isArray(payload.docenteIds)
+        ? payload.docenteIds.map(Number).filter(Boolean)
+        : (payload.docenteId ? [Number(payload.docenteId)] : [])
+
       const createdGroup = await createGroup({
         ofertaId: Number(offerId),
         categoriaId: Number(payload.categoriaId),
-        nombreGrupo: payload.nombreGrupo.trim()
+        nombreGrupo: payload.nombreGrupo.trim(),
+        docenteIds
       })
       const groupId = createdGroup.id || createdGroup.data?.id
 
-      if (payload.docenteId) {
-        await assignTeacherToGroup({
-          docenteId: Number(payload.docenteId),
-          grupoId: Number(groupId),
+      if (docenteIds.length > 0 && (payload.fechaInicio || payload.fechaFin)) {
+        await syncGroupTeachers(Number(groupId), {
+          docenteIds,
           fechaInicio: payload.fechaInicio,
           fechaFin: payload.fechaFin || null
         })
@@ -216,9 +315,26 @@ async function handleCreateFullWorkshop(payload) {
   }
 }
 
-async function handleCreateDirectGroup(payload) {
+async function handleSaveDirectGroup(payload) {
   isSaving.value = true
   try {
+    const docenteIds = Array.isArray(payload.docenteIds)
+      ? payload.docenteIds.map(Number).filter(Boolean)
+      : (payload.docenteId ? [Number(payload.docenteId)] : [])
+
+    if (payload.mode === 'edit' && payload.grupoId) {
+      await updateGroup(Number(payload.grupoId), {
+        ofertaId: Number(payload.ofertaId),
+        categoriaId: Number(payload.categoriaId),
+        nombreGrupo: payload.nombreGrupo.trim(),
+        docenteIds
+      })
+      showToast('¡Grupo y docentes actualizados correctamente!')
+      showGroupModal.value = false
+      await loadAllData(true)
+      return
+    }
+
     let ofertaId = payload.ofertaId
     if (!ofertaId) {
       const newOff = await createOffer({
@@ -233,18 +349,10 @@ async function handleCreateDirectGroup(payload) {
     const createdGroup = await createGroup({
       ofertaId: Number(ofertaId),
       categoriaId: Number(payload.categoriaId),
-      nombreGrupo: payload.nombreGrupo.trim()
+      nombreGrupo: payload.nombreGrupo.trim(),
+      docenteIds
     })
     const groupId = createdGroup.id || createdGroup.data?.id
-
-    if (payload.docenteId) {
-      await assignTeacherToGroup({
-        docenteId: Number(payload.docenteId),
-        grupoId: Number(groupId),
-        fechaInicio: new Date().toISOString().slice(0, 10),
-        fechaFin: null
-      })
-    }
 
     if (payload.agregarHorarioInicial) {
       if (payload.slots && payload.slots.length > 0) {
@@ -271,7 +379,7 @@ async function handleCreateDirectGroup(payload) {
     showGroupModal.value = false
     await loadAllData(true)
   } catch (err) {
-    showToast(err.message || 'Error al agregar grupo', 'error')
+    showToast(err.message || 'Error al guardar grupo', 'error')
   } finally {
     isSaving.value = false
   }
@@ -303,12 +411,17 @@ async function handleSaveScheduleBatch({ grupoId, slots }) {
 async function handleAssignTeacherToGroup(payload) {
   isSaving.value = true
   try {
-    await assignTeacherToGroup(payload)
-    showToast('Docente instructor asignado al grupo.')
+    await syncGroupTeachers(Number(payload.grupoId), {
+      docenteIds: payload.docenteIds || [],
+      fechaInicio: payload.fechaInicio,
+      fechaFin: payload.fechaFin || null
+    })
+    const count = (payload.docenteIds || []).length
+    showToast(count > 0 ? `Equipo docente actualizado (${count} docente${count === 1 ? '' : 's'} asignado${count === 1 ? '' : 's'}).` : 'Se removieron los docentes del grupo.')
     showAssignModal.value = false
     await loadAllData(true)
   } catch (err) {
-    showToast(err.message || 'Error al asignar docente', 'error')
+    showToast(err.message || 'Error al actualizar docentes del grupo', 'error')
   } finally {
     isSaving.value = false
   }
@@ -319,10 +432,39 @@ async function handleCreateAgeCategory(payload) {
   try {
     await createAgeCategory(payload)
     showToast('Nueva categoría de edad registrada.')
-    showCategoryModal.value = false
     await loadAllData(true)
   } catch (err) {
     showToast(err.message || 'Error al crear categoría', 'error')
+  } finally {
+    isSaving.value = false
+  }
+}
+
+async function handleUpdateAgeCategory(payload) {
+  isSaving.value = true
+  try {
+    await updateAgeCategory(payload.id, {
+      nombre: payload.nombre,
+      edadMinima: payload.edadMinima,
+      edadMaxima: payload.edadMaxima
+    })
+    showToast('Categoría de edad actualizada correctamente.')
+    await loadAllData(true)
+  } catch (err) {
+    showToast(err.message || 'Error al actualizar categoría de edad', 'error')
+  } finally {
+    isSaving.value = false
+  }
+}
+
+async function handleDeleteAgeCategory(category) {
+  isSaving.value = true
+  try {
+    await deleteAgeCategory(category.id)
+    showToast(`Categoría "${category.nombre}" eliminada correctamente.`)
+    await loadAllData(true)
+  } catch (err) {
+    showToast(err.message || 'No se puede eliminar la categoría porque está en uso.', 'error')
   } finally {
     isSaving.value = false
   }
@@ -334,20 +476,19 @@ async function handleUpdateCourseCharacteristics(payload) {
     await updateCourse(payload.id, { nombre: payload.nombre })
 
     if (payload.tipoOferta && payload.fechaInicio && payload.fechaFin) {
+      const offerPayload = {
+        cursoId: Number(payload.id),
+        tipo: payload.tipoOferta,
+        fechaInicio: payload.fechaInicio,
+        fechaFin: payload.fechaFin,
+        cobraInscripcion: Boolean(payload.cobraInscripcion),
+        costoInscripcion: payload.cobraInscripcion ? Number(payload.costoInscripcion) : 0,
+        costoMensualidad: Number(payload.costoMensualidad)
+      }
       if (payload.ofertaId) {
-        await updateOffer(payload.ofertaId, {
-          cursoId: Number(payload.id),
-          tipo: payload.tipoOferta,
-          fechaInicio: payload.fechaInicio,
-          fechaFin: payload.fechaFin
-        })
+        await updateOffer(payload.ofertaId, offerPayload)
       } else {
-        await createOffer({
-          cursoId: Number(payload.id),
-          tipo: payload.tipoOferta,
-          fechaInicio: payload.fechaInicio,
-          fechaFin: payload.fechaFin
-        })
+        await createOffer(offerPayload)
       }
     }
 
@@ -379,7 +520,7 @@ async function handleUpdateCourseCharacteristics(payload) {
       <div class="header-actions-group">
         <button class="secondary-button" @click="showCategoryModal = true">
           <Tag :size="16" />
-          + Nueva Categoría de Edad
+          Categorías de Edad
         </button>
 
         <button class="primary-button" @click="showWizardModal = true">
@@ -418,6 +559,8 @@ async function handleUpdateCourseCharacteristics(payload) {
       ref="treeViewRef"
       :courses="workshopsWithHierarchy"
       @add-group="openAddGroup"
+      @edit-group="openEditGroup"
+      @view-group="openGroupDetail"
       @edit-course="openEditCourse"
       @add-schedule="openAddSchedule"
       @assign-teacher="openAssignTeacher"
@@ -433,15 +576,17 @@ async function handleUpdateCourseCharacteristics(payload) {
       @save="handleCreateFullWorkshop"
     />
 
-    <!-- Direct Group Modal Component -->
+    <!-- Direct Group Modal Component (Create & Edit) -->
     <DirectGroupModal
       :show="showGroupModal"
+      :mode="groupModalMode"
       :is-saving="isSaving"
       :course="selectedCourseForGroup"
+      :group="selectedGroupForEdit"
       :categorias="data.categorias || []"
       :docentes="data.docentes || []"
       @close="showGroupModal = false"
-      @save="handleCreateDirectGroup"
+      @save="handleSaveDirectGroup"
     />
 
     <!-- Schedule Group Modal Component -->
@@ -458,7 +603,7 @@ async function handleUpdateCourseCharacteristics(payload) {
       @save="handleSaveScheduleBatch"
     />
 
-    <!-- Assign Teacher Group Modal Component -->
+    <!-- Assign Teacher Group Modal Component (Multiple Teachers) -->
     <AssignTeacherGroupModal
       :show="showAssignModal"
       :is-saving="isSaving"
@@ -469,12 +614,23 @@ async function handleUpdateCourseCharacteristics(payload) {
       @save="handleAssignTeacherToGroup"
     />
 
+    <!-- Group Detail Modal Component ("Ver Grupo") -->
+    <GrupoDetalleModal
+      :show="showGroupDetailModal"
+      :grupo-id="selectedGroupIdForDetail"
+      :fallback-data="selectedGroupFallback"
+      @close="showGroupDetailModal = false"
+    />
+
     <!-- Age Category Modal Component -->
     <CategoriaModal
       :show="showCategoryModal"
       :is-saving="isSaving"
+      :categorias="data.categorias || []"
       @close="showCategoryModal = false"
-      @save="handleCreateAgeCategory"
+      @create="handleCreateAgeCategory"
+      @update="handleUpdateAgeCategory"
+      @delete="handleDeleteAgeCategory"
     />
 
     <!-- Course Edit Modal Component -->

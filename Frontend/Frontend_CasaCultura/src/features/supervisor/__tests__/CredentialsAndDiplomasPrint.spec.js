@@ -6,8 +6,15 @@ import BatchCredentialsPrintModal from '../components/BatchCredentialsPrintModal
 import DiplomaPrintModal from '../components/DiplomaPrintModal.vue'
 import {
   useDocumentTemplates,
-  validateTemplateFile
+  validateTemplateFile,
+  isCurrentUserSuperAdmin
 } from '../composables/useDocumentTemplates.js'
+import {
+  FACTORY_CREDENTIAL_TEMPLATE_DEFAULTS,
+  FACTORY_DIPLOMA_TEMPLATE_DEFAULTS,
+  getDefaultVigencia
+} from '../constants/documentTemplateDefaults.js'
+import { useToast } from '../../../composables/useToast.js'
 import {
   buildCredentialsPrintDocument,
   buildDiplomaPrintDocument
@@ -19,11 +26,16 @@ vi.mock('../../../services/superAdminService.js', () => ({
   resetDocumentTemplate: vi.fn()
 }))
 
+vi.mock('../../../composables/useConfirmDialog.js', () => ({
+  confirmAction: vi.fn()
+}))
+
 import {
   getInstitutionConfig,
   uploadDocumentTemplate,
   resetDocumentTemplate
 } from '../../../services/superAdminService.js'
+import { confirmAction } from '../../../composables/useConfirmDialog.js'
 
 const sampleStudents = [
   { id: 1, nombre: 'María', apellidoPaterno: 'López', matricula: 'ALU-2026-0001', correo: 'maria@test.mx' },
@@ -45,10 +57,30 @@ const sampleEnrollments = [
   { id: 500, alumnoId: 1, grupoId: 100, estado: 'ACTIVA' }
 ]
 
+function createMemoryStorage() {
+  const store = new Map()
+  return {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, val) => store.set(key, String(val)),
+    removeItem: (key) => store.delete(key),
+    clear: () => store.clear()
+  }
+}
+
 describe('Permisos, Selección Individual e Impresión Aislada de Credenciales y Diplomas', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    Object.defineProperty(window, 'localStorage', {
+      value: createMemoryStorage(),
+      configurable: true
+    })
+    Object.defineProperty(window, 'sessionStorage', {
+      value: createMemoryStorage(),
+      configurable: true
+    })
+    useToast().hideToast()
     useDocumentTemplates().resetLocalState()
+    confirmAction.mockResolvedValue(true)
     getInstitutionConfig.mockResolvedValue({
       credencialPlantillaUrl: null,
       diplomaPlantillaUrl: null
@@ -263,5 +295,168 @@ describe('Permisos, Selección Individual e Impresión Aislada de Credenciales y
     expect(diplomaDoc.bodyHtml).toContain('https://example.com/diploma-bg.jpg')
     expect(diplomaDoc.bodyHtml).toContain('María López')
     expect(diplomaDoc.bodyHtml).toContain('Pintura y Dibujo')
+  })
+
+  it('restringe el botón "Restaurar diseño original" exclusivamente a SUPER_ADMIN (oculta a ADMIN y SUPERVISOR)', async () => {
+    expect(isCurrentUserSuperAdmin()).toBe(false)
+
+    // ADMIN no debe ser tratado como SUPER_ADMIN ni ver controles de reset
+    window.localStorage.setItem('casa-cultura-user', JSON.stringify({ rol: { nombre: 'ADMIN' } }))
+    expect(isCurrentUserSuperAdmin()).toBe(false)
+
+    const credAdmin = mount(BatchCredentialsPrintModal, {
+      props: { show: true, alumnos: sampleStudents, canManageDesign: true }
+    })
+    const dipAdmin = mount(DiplomaPrintModal, {
+      props: { show: true, alumnos: sampleStudents, cursos: sampleCourses, canManageDesign: true }
+    })
+    await flushPromises()
+    expect(credAdmin.find('[data-testid="reset-credential-design-btn"]').exists()).toBe(false)
+    expect(dipAdmin.find('[data-testid="reset-diploma-design-btn"]').exists()).toBe(false)
+
+    // SUPERVISOR tampoco ve los botones de reset
+    window.localStorage.setItem('casa-cultura-user', JSON.stringify({ rol: { nombre: 'SUPERVISOR' } }))
+    expect(isCurrentUserSuperAdmin()).toBe(false)
+
+    const credSup = mount(BatchCredentialsPrintModal, {
+      props: { show: true, alumnos: sampleStudents, canManageDesign: true }
+    })
+    const dipSup = mount(DiplomaPrintModal, {
+      props: { show: true, alumnos: sampleStudents, cursos: sampleCourses, canManageDesign: true }
+    })
+    await flushPromises()
+    expect(credSup.find('[data-testid="reset-credential-design-btn"]').exists()).toBe(false)
+    expect(dipSup.find('[data-testid="reset-diploma-design-btn"]').exists()).toBe(false)
+
+    // SUPER_ADMIN sí ve ambos botones claramente identificados
+    window.localStorage.setItem('casa-cultura-user', JSON.stringify({ rol: { nombre: 'SUPER_ADMIN' } }))
+    expect(isCurrentUserSuperAdmin()).toBe(true)
+
+    const credSuper = mount(BatchCredentialsPrintModal, {
+      props: { show: true, alumnos: sampleStudents, canManageDesign: true }
+    })
+    const dipSuper = mount(DiplomaPrintModal, {
+      props: { show: true, alumnos: sampleStudents, cursos: sampleCourses, canManageDesign: true }
+    })
+    await flushPromises()
+    expect(credSuper.find('[data-testid="reset-credential-design-btn"]').exists()).toBe(true)
+    expect(credSuper.find('[data-testid="reset-credential-design-btn"]').text()).toContain('Restaurar diseño original')
+    expect(dipSuper.find('[data-testid="reset-diploma-design-btn"]').exists()).toBe(true)
+    expect(dipSuper.find('[data-testid="reset-diploma-design-btn"]').text()).toContain('Restaurar diseño original')
+  })
+
+  it('restaura el diseño original de Credencial tras confirmar sin afectar Diploma y muestra toast', async () => {
+    window.localStorage.setItem('casa-cultura-user', JSON.stringify({ rol: { nombre: 'SUPER_ADMIN' } }))
+    getInstitutionConfig.mockResolvedValue({
+      credencialPlantillaUrl: '/uploads/plantillas/credencial/custom.png',
+      diplomaPlantillaUrl: '/uploads/plantillas/diploma/intact-diploma.png'
+    })
+    resetDocumentTemplate.mockResolvedValue({
+      credencialPlantillaUrl: null,
+      diplomaPlantillaUrl: '/uploads/plantillas/diploma/intact-diploma.png'
+    })
+
+    const modal = mount(BatchCredentialsPrintModal, {
+      props: { show: true, alumnos: sampleStudents, canManageDesign: true }
+    })
+    await flushPromises()
+
+    // Modificar parámetros locales (tamaño Oficio y vigencia distinta)
+    const segmentBtns = modal.findAll('.segment-btn')
+    await segmentBtns[1].trigger('click') // Tamaño Oficio ('legal')
+    await modal.find('.select-vigencia').setValue('Ciclo 2027-B')
+    expect(modal.find('img.card-bg-img').exists()).toBe(true)
+
+    // 1. Cancelar confirmación NO debe llamar al backend ni revertir cambios
+    confirmAction.mockResolvedValueOnce(false)
+    await modal.find('[data-testid="reset-credential-design-btn"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(resetDocumentTemplate).not.toHaveBeenCalled()
+    expect(modal.find('img.card-bg-img').exists()).toBe(true)
+    expect(modal.find('.select-vigencia').element.value).toBe('Ciclo 2027-B')
+
+    // 2. Confirmar restauración persiste en backend, restaura parámetros de fábrica, no toca Diploma y muestra toast
+    confirmAction.mockResolvedValueOnce(true)
+    await modal.find('[data-testid="reset-credential-design-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(resetDocumentTemplate).toHaveBeenCalledWith('credencial')
+    expect(modal.find('img.card-bg-img').exists()).toBe(false)
+    expect(modal.find('.select-vigencia').element.value).toBe(getDefaultVigencia())
+    expect(modal.findAll('.segment-btn')[0].classes()).toContain('active')
+    expect(FACTORY_CREDENTIAL_TEMPLATE_DEFAULTS.paperSize).toBe('letter')
+
+    // La plantilla de Diploma permanece intacta
+    const { diplomaTemplateUrl } = useDocumentTemplates()
+    expect(diplomaTemplateUrl.value).toContain('/uploads/plantillas/diploma/intact-diploma.png')
+
+    // Toast de confirmación activo
+    const { toast } = useToast()
+    expect(toast.show).toBe(true)
+    expect(toast.type).toBe('success')
+    expect(toast.message).toContain('credencial restaurado')
+  })
+
+  it('restaura todos los parámetros originales de Diploma tras confirmar sin afectar Credencial y muestra toast', async () => {
+    window.localStorage.setItem('casa-cultura-user', JSON.stringify({ rol: { nombre: 'SUPER_ADMIN' } }))
+    getInstitutionConfig.mockResolvedValue({
+      credencialPlantillaUrl: '/uploads/plantillas/credencial/intact-cred.png',
+      diplomaPlantillaUrl: '/uploads/plantillas/diploma/custom-dip.png'
+    })
+    resetDocumentTemplate.mockResolvedValue({
+      credencialPlantillaUrl: '/uploads/plantillas/credencial/intact-cred.png',
+      diplomaPlantillaUrl: null
+    })
+
+    const modal = mount(DiplomaPrintModal, {
+      props: {
+        show: true,
+        alumnos: sampleStudents,
+        cursos: sampleCourses,
+        initialData: { alumno: 'María López', taller: 'Pintura y Dibujo' },
+        canManageDesign: true
+      }
+    })
+    await flushPromises()
+
+    // Modificar tipo de documento y textos personalizables del diploma
+    const docTypeBtns = modal.findAll('.segmented-control button')
+    await docTypeBtns[2].trigger('click') // CONSTANCIA
+    const textInputs = modal.findAll('input.input-text')
+    // Modificar firmantes y horas
+    await textInputs[2].setValue('120 horas modificadas')
+    await textInputs[6].setValue('Director Modificado')
+    expect(modal.find('img.diploma-bg-img').exists()).toBe(true)
+
+    // 1. Cancelar no ejecuta el reset
+    confirmAction.mockResolvedValueOnce(false)
+    await modal.find('[data-testid="reset-diploma-design-btn"]').trigger('click')
+    await flushPromises()
+    expect(resetDocumentTemplate).not.toHaveBeenCalled()
+    expect(modal.find('img.diploma-bg-img').exists()).toBe(true)
+
+    // 2. Confirmar restaura el diseño original de fábrica y persiste en backend
+    confirmAction.mockResolvedValueOnce(true)
+    await modal.find('[data-testid="reset-diploma-design-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(resetDocumentTemplate).toHaveBeenCalledWith('diploma')
+    expect(modal.find('img.diploma-bg-img').exists()).toBe(false)
+    expect(modal.find('.diploma-doc-type h2').text()).toBe(FACTORY_DIPLOMA_TEMPLATE_DEFAULTS.tipoDocumento)
+    expect(modal.text()).toContain(FACTORY_DIPLOMA_TEMPLATE_DEFAULTS.horasLectivas)
+    expect(modal.text()).toContain(FACTORY_DIPLOMA_TEMPLATE_DEFAULTS.firmante1Nombre)
+    expect(modal.text()).toContain(FACTORY_DIPLOMA_TEMPLATE_DEFAULTS.firmante2Nombre)
+    expect(modal.text()).toContain(FACTORY_DIPLOMA_TEMPLATE_DEFAULTS.textoReconocimiento)
+
+    // La plantilla de Credencial permanece intacta
+    const { credencialTemplateUrl } = useDocumentTemplates()
+    expect(credencialTemplateUrl.value).toContain('/uploads/plantillas/credencial/intact-cred.png')
+
+    // Toast de confirmación activo
+    const { toast } = useToast()
+    expect(toast.show).toBe(true)
+    expect(toast.type).toBe('success')
+    expect(toast.message).toContain('diploma restaurado')
   })
 })

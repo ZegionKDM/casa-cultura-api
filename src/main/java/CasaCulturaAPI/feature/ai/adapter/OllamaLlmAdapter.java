@@ -55,7 +55,12 @@ public class OllamaLlmAdapter implements LlmClientPort {
         payload.put("stream", false);
         payload.put("think", false);
         payload.put("messages", messages);
-        payload.put("options", Map.of("temperature", properties.getTemperature()));
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("temperature", properties.getTemperature());
+        if (properties.getNumPredict() > 0) {
+            options.put("num_predict", properties.getNumPredict());
+        }
+        payload.put("options", options);
 
         try {
             String rawResponse = restClient.post()

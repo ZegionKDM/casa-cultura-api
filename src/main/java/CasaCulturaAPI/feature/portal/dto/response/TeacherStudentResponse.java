@@ -1,6 +1,7 @@
 package CasaCulturaAPI.feature.portal.dto.response;
 
 import CasaCulturaAPI.shared.entity.EstadoInscripcion;
+import CasaCulturaAPI.shared.entity.EstadoRegistro;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -27,6 +28,7 @@ public class TeacherStudentResponse {
     private String nombreGrupo;
     private LocalDate fechaInscripcion;
     private EstadoInscripcion estadoInscripcion;
+    private EstadoRegistro estadoAlumno;
     private int totalAsistencias;
     private int totalRetardos;
     private int totalFaltas;

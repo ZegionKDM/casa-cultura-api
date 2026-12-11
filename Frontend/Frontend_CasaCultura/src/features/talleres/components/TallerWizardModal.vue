@@ -1,6 +1,14 @@
 <script setup>
 import { reactive, watch, ref } from 'vue'
 import { useUnsavedChangesModal } from '../../../composables/useUnsavedChangesModal.js'
+import { formatAgeCategoryLabel } from '../../../utils/mediaUrl.js'
+import MultiTeacherPicker from './MultiTeacherPicker.vue'
+import WorkshopBillingSection from './WorkshopBillingSection.vue'
+import {
+  DEFAULT_COBRA_INSCRIPCION,
+  DEFAULT_COSTO_INSCRIPCION,
+  DEFAULT_COSTO_MENSUALIDAD
+} from '../../../utils/workshopBilling.js'
 import {
   X,
   Clock,
@@ -47,10 +55,13 @@ const form = reactive({
   tipoOferta: `SEMESTRAL ${new Date().getFullYear()}-A`,
   fechaInicio: new Date().toISOString().slice(0, 10),
   fechaFin: new Date(new Date().setMonth(new Date().getMonth() + 5)).toISOString().slice(0, 10),
+  cobraInscripcion: DEFAULT_COBRA_INSCRIPCION,
+  costoInscripcion: DEFAULT_COSTO_INSCRIPCION,
+  costoMensualidad: DEFAULT_COSTO_MENSUALIDAD,
   crearGrupoInicial: true,
   nombreGrupo: 'Grupo A - Niños',
   categoriaId: '',
-  docenteId: '',
+  docenteIds: [],
   slots: [
     { dias: ['MONDAY', 'WEDNESDAY', 'FRIDAY'], horaInicio: '16:00', horaFin: '17:30' }
   ]
@@ -153,10 +164,13 @@ watch(
         tipoOferta: `SEMESTRAL ${today.getFullYear()}-${today.getMonth() + 1 <= 6 ? 'A' : 'B'}`,
         fechaInicio: startStr,
         fechaFin: endStr,
+        cobraInscripcion: DEFAULT_COBRA_INSCRIPCION,
+        costoInscripcion: DEFAULT_COSTO_INSCRIPCION,
+        costoMensualidad: DEFAULT_COSTO_MENSUALIDAD,
         crearGrupoInicial: true,
         nombreGrupo: 'Grupo A - Niños',
         categoriaId: props.categorias[0]?.id || '',
-        docenteId: props.docentes[0]?.id || '',
+        docenteIds: [],
         slots: [
           { dias: ['MONDAY', 'WEDNESDAY', 'FRIDAY'], horaInicio: '16:00', horaFin: '17:30' }
         ]
@@ -222,6 +236,14 @@ function validate() {
   if (form.fechaInicio && form.fechaFin && form.fechaFin < form.fechaInicio) {
     errors.value.fechaFin = 'La fecha de fin debe ser posterior a la de inicio.'
   }
+  if (form.cobraInscripcion) {
+    if (form.costoInscripcion === '' || form.costoInscripcion === null || Number(form.costoInscripcion) < 0) {
+      errors.value.costoInscripcion = 'Ingresa un costo de inscripción válido (mayor o igual a 0).'
+    }
+  }
+  if (form.costoMensualidad === '' || form.costoMensualidad === null || Number(form.costoMensualidad) < 0) {
+    errors.value.costoMensualidad = 'Ingresa un costo de mensualidad válido (mayor o igual a 0).'
+  }
   if (form.crearGrupoInicial) {
     if (!form.nombreGrupo?.trim()) errors.value.nombreGrupo = 'El nombre del grupo es obligatorio.'
     if (!form.categoriaId) errors.value.categoriaId = 'Selecciona una categoría de edad.'
@@ -250,7 +272,12 @@ function validate() {
 
 function handleSubmit() {
   if (!validate()) return
-  emit('save', { ...form })
+  emit('save', {
+    ...form,
+    cobraInscripcion: Boolean(form.cobraInscripcion),
+    costoInscripcion: form.cobraInscripcion ? Number(form.costoInscripcion) : 0,
+    costoMensualidad: Number(form.costoMensualidad)
+  })
 }
 </script>
 
@@ -457,6 +484,15 @@ function handleSubmit() {
             </div>
           </div>
 
+          <WorkshopBillingSection
+            v-model:cobra-inscripcion="form.cobraInscripcion"
+            v-model:costo-inscripcion="form.costoInscripcion"
+            v-model:costo-mensualidad="form.costoMensualidad"
+            :fecha-inicio="form.fechaInicio"
+            :fecha-fin="form.fechaFin"
+            :errors="errors"
+          />
+
           <div class="form-step-banner">
             <span class="step-num">3</span>
             <div>
@@ -476,7 +512,7 @@ function handleSubmit() {
           </div>
 
           <template v-if="form.crearGrupoInicial">
-            <div class="form-grid-3">
+            <div class="form-grid-2">
               <div class="field">
                 <label>Nombre del Grupo *</label>
                 <input
@@ -497,22 +533,20 @@ function handleSubmit() {
                 >
                   <option value="" disabled>Selecciona una categoría...</option>
                   <option v-for="c in categorias" :key="c.id" :value="c.id">
-                    {{ c.nombre }} ({{ c.edadMinima }} - {{ c.edadMaxima }} años)
+                    {{ formatAgeCategoryLabel(c) }}
                   </option>
                 </select>
                 <span v-if="errors.categoriaId" class="error-text">{{ errors.categoriaId }}</span>
               </div>
+            </div>
 
-              <div class="field">
-                <label>Docente Instructor Responsable</label>
-                <select v-model="form.docenteId">
-                  <option value="">Sin asignar docente por ahora</option>
-                  <option v-for="d in docentes" :key="d.id" :value="d.id">
-                    {{ d.nombre }} {{ d.apellidoPaterno }} {{ d.apellidoMaterno || '' }}
-                    <template v-if="d.especialidad"> &bull; {{ d.especialidad }}</template>
-                  </option>
-                </select>
-              </div>
+            <div class="field">
+              <MultiTeacherPicker
+                v-model="form.docenteIds"
+                :docentes="docentes"
+                label="Docentes Instructores Responsables (Opcional — soporta 3 o más)"
+                :disabled="isSaving"
+              />
             </div>
 
             <!-- BATCH SCHEDULE BUILDER -->

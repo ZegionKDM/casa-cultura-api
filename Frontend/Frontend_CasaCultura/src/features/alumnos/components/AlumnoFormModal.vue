@@ -3,10 +3,14 @@ import { computed, reactive, watch, ref } from 'vue'
 import { useUnsavedChangesModal } from '../../../composables/useUnsavedChangesModal.js'
 import { calculateNextMatricula } from '../../../utils/matriculaGenerator.js'
 import { getNextStudentMatricula } from '../../../services/superAdminService.js'
+import { uploadStudentPhoto } from '../../../services/archivoService.js'
+import { convertToWebP } from '../../../utils/imageCompressor.js'
+import { extractMediaUrl, resolveMediaUrl } from '../../../utils/mediaUrl.js'
 import {
   X,
   User,
   Camera,
+  Upload,
   Trash2,
   Sparkles
 } from 'lucide-vue-next'
@@ -33,7 +37,7 @@ const props = defineProps({
     default: () => ({})
   },
   photoUrl: {
-    type: String,
+    type: [String, Object],
     default: ''
   },
   alumnos: {
@@ -42,9 +46,13 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['close', 'save', 'open-camera', 'clear-photo'])
+const emit = defineEmits(['close', 'save', 'open-camera', 'clear-photo', 'photo-uploaded'])
 
 const todayDate = new Date().toISOString().slice(0, 10)
+const directFileInputRef = ref(null)
+const isUploadingPhoto = ref(false)
+const photoUploadError = ref('')
+const photoLoadError = ref(false)
 
 const isEditing = computed(() => {
   if (props.editingId !== null && props.editingId !== undefined && props.editingId !== '') {
@@ -58,6 +66,7 @@ const form = reactive({
   apellidoPaterno: '',
   apellidoMaterno: '',
   matricula: '',
+  curp: '',
   fechaNacimiento: '',
   telefono: '',
   direccion: '',
@@ -65,34 +74,42 @@ const form = reactive({
   fotoUrl: ''
 })
 
+const resolvedPhotoSrc = computed(() => resolveMediaUrl(form.fotoUrl))
+
 const errors = ref({})
 
 function applyCreateDefaults() {
   const init = props.initialData || {}
+  photoLoadError.value = false
+  photoUploadError.value = ''
   Object.assign(form, {
     nombre: init.nombre || '',
     apellidoPaterno: init.apellidoPaterno || '',
     apellidoMaterno: init.apellidoMaterno || '',
     matricula: calculateNextMatricula(props.alumnos),
+    curp: init.curp || '',
     fechaNacimiento: init.fechaNacimiento ? String(init.fechaNacimiento).slice(0, 10) : '',
     telefono: init.telefono || '',
     direccion: init.direccion || '',
     correo: init.correo || '',
-    fotoUrl: props.photoUrl || init.fotoUrl || ''
+    fotoUrl: extractMediaUrl(props.photoUrl) || extractMediaUrl(init.fotoUrl)
   })
 }
 
 function applyEditData(val = {}) {
+  photoLoadError.value = false
+  photoUploadError.value = ''
   Object.assign(form, {
     nombre: val.nombre || '',
     apellidoPaterno: val.apellidoPaterno || '',
     apellidoMaterno: val.apellidoMaterno || '',
     matricula: val.matricula || '',
+    curp: val.curp || '',
     fechaNacimiento: val.fechaNacimiento ? String(val.fechaNacimiento).slice(0, 10) : '',
     telefono: val.telefono || '',
     direccion: val.direccion || '',
     correo: val.correo || '',
-    fotoUrl: props.photoUrl || val.fotoUrl || ''
+    fotoUrl: extractMediaUrl(props.photoUrl) || extractMediaUrl(val.fotoUrl)
   })
 }
 
@@ -198,11 +215,52 @@ watch(
 watch(
   () => props.photoUrl,
   (url) => {
-    if (url) {
-      form.fotoUrl = url
+    const normalized = extractMediaUrl(url)
+    if (normalized) {
+      form.fotoUrl = normalized
+      photoLoadError.value = false
+      photoUploadError.value = ''
     }
   }
 )
+
+function triggerDirectPhotoUpload() {
+  directFileInputRef.value?.click()
+}
+
+async function onDirectPhotoSelected(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+
+  if (!file.type.startsWith('image/')) {
+    photoUploadError.value = 'Selecciona un archivo de imagen válido (JPG, PNG o WEBP).'
+    event.target.value = ''
+    return
+  }
+
+  isUploadingPhoto.value = true
+  photoUploadError.value = ''
+  try {
+    const compressed = await convertToWebP(file, {
+      targetSize: 600,
+      quality: 0.85,
+      fileName: 'foto_alumno'
+    })
+    const result = await uploadStudentPhoto(compressed.file)
+    const uploadedUrl = extractMediaUrl(result)
+    if (!uploadedUrl) {
+      throw new Error('El servidor no devolvió una URL válida para la imagen.')
+    }
+    form.fotoUrl = uploadedUrl
+    photoLoadError.value = false
+    emit('photo-uploaded', uploadedUrl)
+  } catch (err) {
+    photoUploadError.value = err?.message || 'No fue posible subir la imagen desde tu equipo.'
+  } finally {
+    isUploadingPhoto.value = false
+    event.target.value = ''
+  }
+}
 
 function filterNameInput(event, key) {
   const clean = event.target.value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s.'-]/g, '')
@@ -286,16 +344,19 @@ function handleSubmit() {
     apellidoPaterno: form.apellidoPaterno.trim(),
     apellidoMaterno: form.apellidoMaterno?.trim() || null,
     matricula: form.matricula.trim(),
+    curp: form.curp?.trim() ? form.curp.trim().toUpperCase() : null,
     fechaNacimiento: form.fechaNacimiento || null,
     telefono: form.telefono ? form.telefono.replace(/[\s-]/g, '') : null,
     correo: form.correo?.trim() || null,
     direccion: form.direccion?.trim() || null,
-    fotoUrl: form.fotoUrl?.trim() || null
+    fotoUrl: extractMediaUrl(form.fotoUrl) || null
   })
 }
 
 function handleRemovePhoto() {
   form.fotoUrl = ''
+  photoLoadError.value = false
+  photoUploadError.value = ''
   emit('clear-photo')
 }
 </script>
@@ -326,41 +387,64 @@ function handleRemovePhoto() {
             <div class="student-photo-section">
               <div class="photo-avatar-box">
                 <img
-                  v-if="form.fotoUrl"
-                  :src="form.fotoUrl"
+                  v-if="resolvedPhotoSrc && !photoLoadError"
+                  :src="resolvedPhotoSrc"
                   alt="Foto del alumno"
                   class="photo-preview-img"
+                  @load="photoLoadError = false"
+                  @error="photoLoadError = true"
                 />
                 <div v-else class="photo-placeholder">
                   <User :size="32" />
-                  <span>Sin foto</span>
+                  <span>{{ photoLoadError ? 'Imagen no disponible' : 'Sin foto' }}</span>
                 </div>
               </div>
 
               <div class="photo-info-box">
                 <div class="photo-title">Fotografía Oficial</div>
                 <p class="photo-desc">
-                  Captura desde cámara o sube la imagen para perfil y credencial QR.
+                  Usa la cámara del equipo o sube una imagen directa para perfil y credencial QR.
                 </p>
+                <input
+                  ref="directFileInputRef"
+                  type="file"
+                  accept="image/*"
+                  style="display: none"
+                  @change="onDirectPhotoSelected"
+                />
                 <div class="photo-action-buttons">
                   <button
                     type="button"
                     class="btn-photo-capture"
+                    :disabled="isUploadingPhoto"
                     @click="emit('open-camera')"
                   >
                     <Camera :size="15" />
-                    Tomar / Subir Foto
+                    Usar cámara
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-photo-upload"
+                    :disabled="isUploadingPhoto"
+                    @click="triggerDirectPhotoUpload"
+                  >
+                    <Upload :size="15" />
+                    {{ isUploadingPhoto ? 'Subiendo...' : 'Subir imagen' }}
                   </button>
                   <button
                     v-if="form.fotoUrl"
                     type="button"
                     class="btn-photo-remove"
+                    :disabled="isUploadingPhoto"
                     @click="handleRemovePhoto"
                   >
                     <Trash2 :size="14" />
                     Quitar
                   </button>
                 </div>
+                <span v-if="photoUploadError" class="error-text" style="margin-top: 6px; display: block;">
+                  {{ photoUploadError }}
+                </span>
               </div>
             </div>
 

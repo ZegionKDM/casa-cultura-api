@@ -2,6 +2,12 @@
 import { reactive, watch, ref } from 'vue'
 import { useUnsavedChangesModal } from '../../../composables/useUnsavedChangesModal.js'
 import { X, BookOpen, Calendar, Users, Info, GraduationCap, Sun, Snowflake, Flower2, Leaf } from 'lucide-vue-next'
+import WorkshopBillingSection from './WorkshopBillingSection.vue'
+import {
+  DEFAULT_COBRA_INSCRIPCION,
+  DEFAULT_COSTO_INSCRIPCION,
+  DEFAULT_COSTO_MENSUALIDAD
+} from '../../../utils/workshopBilling.js'
 
 const props = defineProps({
   show: {
@@ -40,7 +46,10 @@ const form = reactive({
   ofertaId: null,
   tipoOferta: '',
   fechaInicio: '',
-  fechaFin: ''
+  fechaFin: '',
+  cobraInscripcion: DEFAULT_COBRA_INSCRIPCION,
+  costoInscripcion: DEFAULT_COSTO_INSCRIPCION,
+  costoMensualidad: DEFAULT_COSTO_MENSUALIDAD
 })
 
 const errors = ref({})
@@ -126,10 +135,13 @@ function parseExistingTipoOferta(tipo, fechaInicio) {
   }
 }
 
+let isInitializingCourse = false
+
 watch(
-  () => props.course,
-  (c) => {
-    if (c) {
+  () => [props.show, props.course],
+  ([visible, c]) => {
+    if (visible && c) {
+      isInitializingCourse = true
       form.id = c.id
       form.nombre = c.nombre || ''
       const ofr = c.ofertaActual || (c.ofertas && c.ofertas[0]) || null
@@ -138,6 +150,19 @@ watch(
       form.fechaFin = ofr?.fechaFin
         ? String(ofr.fechaFin).slice(0, 10)
         : new Date(new Date().setMonth(new Date().getMonth() + 5)).toISOString().slice(0, 10)
+
+      form.cobraInscripcion =
+        ofr?.cobraInscripcion !== undefined && ofr?.cobraInscripcion !== null
+          ? Boolean(ofr.cobraInscripcion)
+          : DEFAULT_COBRA_INSCRIPCION
+      form.costoInscripcion =
+        ofr?.costoInscripcion !== undefined && ofr?.costoInscripcion !== null
+          ? Number(ofr.costoInscripcion)
+          : DEFAULT_COSTO_INSCRIPCION
+      form.costoMensualidad =
+        ofr?.costoMensualidad !== undefined && ofr?.costoMensualidad !== null
+          ? Number(ofr.costoMensualidad)
+          : DEFAULT_COSTO_MENSUALIDAD
 
       const tipoExistente = ofr?.tipo || ''
       if (tipoExistente) {
@@ -148,6 +173,7 @@ watch(
         syncTipoOferta()
       }
       errors.value = {}
+      isInitializingCourse = false
     }
   },
   { immediate: true }
@@ -155,7 +181,8 @@ watch(
 
 watch(
   () => form.fechaInicio,
-  (newDate) => {
+  (newDate, oldDate) => {
+    if (isInitializingCourse || !oldDate || newDate === oldDate) return
     handleFechaInicioChange(newDate)
   }
 )
@@ -177,6 +204,14 @@ function validate() {
   if (form.fechaInicio && form.fechaFin && form.fechaInicio >= form.fechaFin) {
     errors.value.fechaFin = 'La fecha de fin debe ser posterior a la fecha de inicio.'
   }
+  if (form.cobraInscripcion) {
+    if (form.costoInscripcion === '' || form.costoInscripcion === null || Number(form.costoInscripcion) < 0) {
+      errors.value.costoInscripcion = 'Ingresa un costo de inscripción válido (mayor o igual a 0).'
+    }
+  }
+  if (form.costoMensualidad === '' || form.costoMensualidad === null || Number(form.costoMensualidad) < 0) {
+    errors.value.costoMensualidad = 'Ingresa un costo de mensualidad válido (mayor o igual a 0).'
+  }
   return Object.keys(errors.value).length === 0
 }
 
@@ -188,7 +223,10 @@ function handleSubmit() {
     ofertaId: form.ofertaId,
     tipoOferta: form.tipoOferta.trim(),
     fechaInicio: form.fechaInicio,
-    fechaFin: form.fechaFin
+    fechaFin: form.fechaFin,
+    cobraInscripcion: Boolean(form.cobraInscripcion),
+    costoInscripcion: form.cobraInscripcion ? Number(form.costoInscripcion) : 0,
+    costoMensualidad: Number(form.costoMensualidad)
   })
 }
 </script>
@@ -396,11 +434,21 @@ function handleSubmit() {
             </div>
           </div>
 
+          <!-- Configuración de Costos / Cuotas -->
+          <WorkshopBillingSection
+            v-model:cobra-inscripcion="form.cobraInscripcion"
+            v-model:costo-inscripcion="form.costoInscripcion"
+            v-model:costo-mensualidad="form.costoMensualidad"
+            :fecha-inicio="form.fechaInicio"
+            :fecha-fin="form.fechaFin"
+            :errors="errors"
+          />
+
           <!-- Informational notice -->
           <div class="info-notice-card">
             <Info :size="18" class="notice-icon" />
             <p>
-              <strong>Impacto en Pagos y Calendario:</strong> La fecha de inicio del ciclo rige de forma automática el cálculo de los plazos de inscripción y las fechas de vencimiento de las mensualidades en el módulo de Control de Pagos.
+              <strong>Impacto en Pagos y Calendario:</strong> Las fechas del ciclo y la configuración de inscripción y mensualidad rigen de forma automática el cálculo de cuotas, vencimientos y adeudos en el módulo de Control de Pagos.
             </p>
           </div>
         </div>

@@ -133,6 +133,78 @@ class DocumentTemplateSecurityIntegrationTests {
                 .andExpect(jsonPath("$.message", containsString("PNG, JPG o WEBP")));
     }
 
+    @Test
+    void soloSuperAdminPuedeRestablecerPlantillasYResetEsIndependienteEntreCredencialYDiploma() throws Exception {
+        String superAdminToken = crearUsuarioYObtenerToken("SUPER_ADMIN");
+        String adminToken = crearUsuarioYObtenerToken("ADMIN");
+        String supervisorToken = crearUsuarioYObtenerToken("SUPERVISOR");
+
+        MockMultipartFile credPng = new MockMultipartFile(
+                "archivo",
+                "credencial-custom.png",
+                "image/png",
+                new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
+        );
+        MockMultipartFile dipPng = new MockMultipartFile(
+                "archivo",
+                "diploma-custom.png",
+                "image/png",
+                new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
+        );
+
+        // 1. ADMIN y SUPERVISOR son rechazados con 403 en DELETE y POST /reset para ambas plantillas
+        for (String forbiddenToken : new String[]{adminToken, supervisorToken}) {
+            mockMvc.perform(delete("/api/v1/configuracion/institucion/plantillas/credencial")
+                            .header("Authorization", "Bearer " + forbiddenToken))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(delete("/api/v1/configuracion/institucion/plantillas/diploma")
+                            .header("Authorization", "Bearer " + forbiddenToken))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(post("/api/v1/configuracion/institucion/plantillas/credencial/reset")
+                            .header("Authorization", "Bearer " + forbiddenToken))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(post("/api/v1/configuracion/institucion/plantillas/diploma/reset")
+                            .header("Authorization", "Bearer " + forbiddenToken))
+                    .andExpect(status().isForbidden());
+        }
+
+        // 2. SUPER_ADMIN sube ambos diseños personalizados
+        MvcResult credUpload = mockMvc.perform(multipart("/api/v1/configuracion/institucion/plantillas/credencial")
+                        .file(credPng)
+                        .header("Authorization", "Bearer " + superAdminToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        String credUrl = objectMapper.readTree(credUpload.getResponse().getContentAsString())
+                .path("data").path("credencialPlantillaUrl").asText();
+        assertNotNull(credUrl);
+
+        MvcResult dipUpload = mockMvc.perform(multipart("/api/v1/configuracion/institucion/plantillas/diploma")
+                        .file(dipPng)
+                        .header("Authorization", "Bearer " + superAdminToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        String dipUrl = objectMapper.readTree(dipUpload.getResponse().getContentAsString())
+                .path("data").path("diplomaPlantillaUrl").asText();
+        assertNotNull(dipUrl);
+
+        // 3. Restablecer Credencial NO afecta Diploma
+        mockMvc.perform(delete("/api/v1/configuracion/institucion/plantillas/credencial")
+                        .header("Authorization", "Bearer " + superAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.credencialPlantillaUrl", nullValue()))
+                .andExpect(jsonPath("$.data.diplomaPlantillaUrl").value(dipUrl));
+
+        // 4. Restablecer Diploma vía POST /reset NO afecta Credencial (que sigue en null)
+        mockMvc.perform(post("/api/v1/configuracion/institucion/plantillas/diploma/reset")
+                        .header("Authorization", "Bearer " + superAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.credencialPlantillaUrl", nullValue()))
+                .andExpect(jsonPath("$.data.diplomaPlantillaUrl", nullValue()));
+    }
+
     private String crearUsuarioYObtenerToken(String roleName) throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Rol rol = rolRepository.findByNombre(roleName)

@@ -6,6 +6,8 @@ import {
   createStudent,
   updateStudent,
   deactivateStudent,
+  activateStudent,
+  deleteStudent,
   generateStudentCredential,
   enrollStudent,
   generateStudentUser,
@@ -43,19 +45,27 @@ import {
   Loader2,
   UserCheck,
   UserX,
-  Clock
+  Clock,
+  Download,
+  FileSpreadsheet
 } from 'lucide-vue-next'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
+import { useRealtimeSync } from '../../../composables/useRealtimeSync.js'
+import { useDocumentTemplates } from '../composables/useDocumentTemplates.js'
 import { confirmAction } from '../../../composables/useConfirmDialog.js'
 import { formatStudentUsername } from '../../../utils/matriculaGenerator.js'
+import { extractMediaUrl, resolveMediaUrl } from '../../../utils/mediaUrl.js'
+import { resolvePaymentAmount } from '../../../utils/workshopBilling.js'
 import StatCard from '../../dashboard/components/StatCard.vue'
 import AlumnoTable from '../../alumnos/components/AlumnoTable.vue'
 import AlumnoFormModal from '../../alumnos/components/AlumnoFormModal.vue'
+import AlumnoImportModal from '../../alumnos/components/AlumnoImportModal.vue'
 import StudentCredentialModal from '../../alumnos/components/StudentCredentialModal.vue'
 import StudentUserModal from '../../alumnos/components/StudentUserModal.vue'
 import CameraCaptureModal from '../../../components/common/CameraCaptureModal.vue'
 import DashboardModuleTabs from '../../../components/common/DashboardModuleTabs.vue'
 import DashboardPreviewPanel from '../../../components/common/DashboardPreviewPanel.vue'
+import NotificationBell from '../../../components/common/NotificationBell.vue'
 import AiAssistantDrawer from '../../ai/components/AiAssistantDrawer.vue'
 
 // Integrated modules for Supervisor
@@ -71,7 +81,9 @@ import SupervisorDiplomasTab from '../components/SupervisorDiplomasTab.vue'
 const router = useRouter()
 const activeView = ref('resumen')
 const dashboardTab = ref('resumen')
-const { data, showToast, loadAllData } = useAdminData()
+const notificationBellRef = ref(null)
+const { data, toast, showToast, loadAllData, refreshModules, exportToCsv } = useAdminData()
+const { loadTemplates } = useDocumentTemplates()
 
 const isLoading = ref(true)
 const errorMessage = ref('')
@@ -90,6 +102,7 @@ const studentSortBy = ref('RECIENTES') // 'RECIENTES' | 'ANTIGUOS' | 'NOMBRE_ASC
 
 // Modals state for Alumno
 const showStudentModal = ref(false)
+const showImportModal = ref(false)
 const studentModalMode = ref('create') // 'create' | 'edit'
 const editingStudentId = ref(null)
 const editingStudentData = ref({})
@@ -176,11 +189,7 @@ const navItems = [
 
 // Helper: Estimate or read real payment amount
 function getPaymentAmount(p) {
-  if (p.monto && Number(p.monto) > 0) return Number(p.monto)
-  if (p.tipoPago === 'INSCRIPCION') return 500
-  if (p.tipoPago === 'MENSUALIDAD') return 400
-  if (p.tipoPago === 'RECARGO') return 150
-  return 400
+  return resolvePaymentAmount(p, data.ofertas, data.grupos, data.inscripciones)
 }
 
 // 1. STATS CALCULATIONS (REAL BACKEND DATA FOR SUPERVISOR)
@@ -491,7 +500,72 @@ watch(activeView, () => {
   }
 })
 
+const SUPERVISOR_SYNC_MODULES = [
+  'ALUMNOS',
+  'DOCENTES',
+  'TALLERES',
+  'GRUPOS',
+  'HORARIOS',
+  'CATEGORIAS',
+  'INSCRIPCIONES',
+  'PAGOS',
+  'ASISTENCIAS',
+  'USUARIOS',
+  'PLANTILLAS',
+  'BITACORA',
+]
+
+const { subscribe: subscribeRealtime, syncConnection: syncRealtime } = useRealtimeSync()
+
+watch(
+  () => data.alumnos,
+  (alumnosList) => {
+    if (!showCredentialModal.value || !credentialInfo.value?.id || !Array.isArray(alumnosList)) return
+    const fresh = alumnosList.find((a) => Number(a.id) === Number(credentialInfo.value.id))
+    if (!fresh) return
+    credentialInfo.value = {
+      ...credentialInfo.value,
+      ...fresh,
+      nombreCompleto: `${fresh.nombre || ''} ${fresh.apellidoPaterno || ''} ${fresh.apellidoMaterno || ''}`.trim() || credentialInfo.value.nombreCompleto,
+      qrCredential: fresh.qrCredential || credentialInfo.value.qrCredential || fresh.matricula,
+      estado: fresh.estado || 'ACTIVO'
+    }
+  }
+)
+
+const SUPERVISOR_NOTIFICATION_TABS = new Set(['pagos', 'alumnos', 'usuarios-alumnos'])
+
+function handleNotificationNavigate(payload) {
+  const requestedTab = String(payload?.tab || '').trim().toLowerCase()
+  const safeTab = SUPERVISOR_NOTIFICATION_TABS.has(requestedTab) ? requestedTab : 'pagos'
+  activeView.value = safeTab
+}
+
 onMounted(async () => {
+  const initialTab = String(router?.currentRoute?.value?.query?.tab || '').trim().toLowerCase()
+  if (SUPERVISOR_NOTIFICATION_TABS.has(initialTab)) {
+    activeView.value = initialTab
+  }
+  syncRealtime?.()
+  subscribeRealtime(
+    ({ modules }) => {
+      const dataModules = (modules || []).filter((m) => m !== 'PLANTILLAS' && m !== 'BITACORA')
+      if (dataModules.length > 0) {
+        if (typeof refreshModules === 'function') {
+          refreshModules(dataModules, { silent: true })
+        } else {
+          loadAllData(true, { silent: true })
+        }
+      }
+      if (modules.includes('ALUMNOS') || modules.includes('USUARIOS')) {
+        loadUnprovisionedSummary()
+      }
+      if (modules.includes('PLANTILLAS')) {
+        loadTemplates(true)
+      }
+    },
+    { modules: SUPERVISOR_SYNC_MODULES, debounceMs: 300, deferWhenModalOpen: true }
+  )
   await loadData()
   await loadUnprovisionedSummary()
 })
@@ -600,7 +674,7 @@ async function handleSaveStudent(formData) {
       successMessage.value = `Alumno "${formData.nombre} ${formData.apellidoPaterno}" actualizado correctamente.`
     }
     showStudentModal.value = false
-    await loadData()
+    await loadAllData(true, { silent: true })
     await loadUnprovisionedSummary()
   } catch (err) {
     errorMessage.value = err.message || 'Error al guardar el alumno en el servidor.'
@@ -611,9 +685,45 @@ async function handleSaveStudent(formData) {
 
 async function handleDeactivateStudent(id) {
   const confirmed = await confirmAction({
-    title: 'Baja de Alumno',
-    message: '¿Estás seguro de dar de baja este alumno?',
+    title: 'Dar de Baja a Alumno',
+    message: 'El alumno pasará a estado INACTIVO y seguirá visible en el listado para poder reactivarlo después. ¿Deseas continuar?',
     confirmText: 'Dar de baja',
+    cancelText: 'Cancelar',
+    variant: 'warning'
+  })
+  if (!confirmed) return
+  errorMessage.value = ''
+  successMessage.value = ''
+  try {
+    await deactivateStudent(id)
+    successMessage.value = 'Alumno dado de baja (INACTIVO). Puedes activarlo nuevamente en cualquier momento.'
+    await loadAllData(true, { silent: true })
+    await loadUnprovisionedSummary()
+  } catch (err) {
+    errorMessage.value = err.message || 'Error al dar de baja al alumno.'
+  }
+}
+
+async function handleActivateStudent(id) {
+  errorMessage.value = ''
+  successMessage.value = ''
+  try {
+    await activateStudent(id)
+    successMessage.value = 'Alumno activado exitosamente.'
+    await loadAllData(true, { silent: true })
+    await loadUnprovisionedSummary()
+  } catch (err) {
+    errorMessage.value = err.message || 'Error al activar al alumno.'
+  }
+}
+
+async function handleDeleteStudent(alumno) {
+  const fullName = `${alumno.nombre || ''} ${alumno.apellidoPaterno || ''} ${alumno.apellidoMaterno || ''}`.trim()
+  const mat = alumno.matricula || `ID #${alumno.id}`
+  const confirmed = await confirmAction({
+    title: 'Eliminación Permanente de Alumno',
+    message: `¿Estás seguro de eliminar definitivamente al alumno "${fullName}" (${mat})?\n\nEsta acción es irreversible y borrará el expediente y su cuenta de usuario vinculada (si existe). Si el alumno tiene inscripciones activas o pagos registrados, no podrá eliminarse.`,
+    confirmText: 'Eliminar permanentemente',
     cancelText: 'Cancelar',
     variant: 'danger'
   })
@@ -621,12 +731,39 @@ async function handleDeactivateStudent(id) {
   errorMessage.value = ''
   successMessage.value = ''
   try {
-    await deactivateStudent(id)
-    successMessage.value = 'Alumno dado de baja exitosamente.'
-    await loadData()
+    await deleteStudent(alumno.id)
+    successMessage.value = `Alumno "${fullName}" eliminado permanentemente.`
+    await loadAllData(true, { silent: true })
     await loadUnprovisionedSummary()
   } catch (err) {
-    errorMessage.value = err.message || 'Error al dar de baja al alumno.'
+    errorMessage.value = err.message || 'No se pudo eliminar al alumno.'
+  }
+}
+
+function handleExportStudents() {
+  const rows = filteredStudents.value.map(a => ({
+    ID: a.id,
+    Matrícula: a.matricula,
+    Nombre: a.nombre,
+    'Apellido Paterno': a.apellidoPaterno,
+    'Apellido Materno': a.apellidoMaterno,
+    CURP: a.curp || '',
+    Teléfono: a.telefono,
+    Correo: a.correo,
+    Estado: a.estado,
+    'Fecha Nacimiento': a.fechaNacimiento
+  }))
+  exportToCsv(rows, 'alumnos')
+}
+
+async function handleStudentsImported(summary) {
+  await Promise.all([loadAllData(true, { silent: true }), loadUnprovisionedSummary()])
+  const imported = summary?.importados || 0
+  const failed = summary?.erroresCount || 0
+  if (imported > 0) {
+    const msg = `Se importaron ${imported} alumno(s) correctamente${failed > 0 ? ` (${failed} fila(s) con observaciones)` : ''}.`
+    successMessage.value = msg
+    showToast(msg)
   }
 }
 
@@ -634,24 +771,61 @@ async function handleViewCredential(alumno) {
   errorMessage.value = ''
   try {
     const res = await generateStudentCredential(alumno.id)
+    const freshAlumno = res?.alumno || res?.data?.alumno || null
     credentialInfo.value = {
       ...alumno,
-      qrCredential: res.qrCredential || res.qrCredentialHash
+      ...(freshAlumno || {}),
+      qrCredential: res?.data?.qrCredential || res?.qrCredential || res?.qrCredentialHash || alumno.matricula,
+      estado: freshAlumno?.estado || alumno.estado || 'ACTIVO'
     }
     showCredentialModal.value = true
   } catch (err) {
-    errorMessage.value = err.message || 'Error al generar la credencial QR del alumno.'
+    const msg = err.message || 'Error al generar la credencial QR del alumno.'
+    errorMessage.value = msg
+    showToast(msg, 'error')
   }
 }
 
 function handleOpenUserModal(alumno) {
-  currentStudent.value = alumno
-  userStudentId.value = alumno.id
-  userStudentDefaultUsername.value = formatStudentUsername(alumno)
-  userStudentName.value = `${alumno.nombre} ${alumno.apellidoPaterno || ''}`.trim()
-  userStudentPhoto.value = alumno.fotoUrl || ''
+  const fullAlumno = (data.alumnos || []).find(a => Number(a.id) === Number(alumno?.id)) || alumno
+  const merged = { ...fullAlumno, ...alumno }
+  currentStudent.value = merged
+  userStudentId.value = merged.id
+  userStudentDefaultUsername.value = formatStudentUsername(merged)
+  userStudentName.value = `${merged.nombre || ''} ${merged.apellidoPaterno || ''} ${merged.apellidoMaterno || ''}`.trim()
+  userStudentPhoto.value = merged.fotoUrl || ''
   userErrorMessage.value = ''
   showUserModal.value = true
+}
+
+function mergeCreatedUserIntoState(createdUser, student) {
+  const userObj = createdUser?.data || createdUser
+  const personaId = userObj?.personaId ?? student?.personaId ?? null
+  const username = userObj?.nombreUsuario || userStudentDefaultUsername.value
+  const normalizedUser = {
+    ...(userObj && typeof userObj === 'object' ? userObj : {}),
+    personaId,
+    nombreUsuario: username,
+    rol: userObj?.rol || 'ALUMNO',
+    estado: userObj?.estado || 'ACTIVO'
+  }
+  const existingList = Array.isArray(data.usuarios) ? [...data.usuarios] : []
+  const idx = existingList.findIndex(u =>
+    (normalizedUser.id != null && Number(u.id) === Number(normalizedUser.id)) ||
+    (personaId != null && Number(u.personaId ?? u.persona?.id) === Number(personaId))
+  )
+  if (idx >= 0) {
+    existingList[idx] = { ...existingList[idx], ...normalizedUser }
+  } else {
+    existingList.push(normalizedUser)
+  }
+  data.usuarios = existingList
+
+  if (student?.id != null) {
+    unprovisionedStudents.value = unprovisionedStudents.value.filter(s => Number(s.id) !== Number(student.id))
+    unprovisionedStudentsCount.value = unprovisionedStudents.value.length
+  }
+  return username
 }
 
 async function handleConfirmStudentUser(payload) {
@@ -659,32 +833,56 @@ async function handleConfirmStudentUser(payload) {
   userErrorMessage.value = ''
   try {
     const request = typeof payload === 'object' ? payload : { password: payload }
-    await generateStudentUser(userStudentId.value, request)
-    if (request.fotoUrl && request.fotoUrl !== userStudentPhoto.value && currentStudent.value) {
+    const createdUser = await generateStudentUser(userStudentId.value, request)
+    const originalPhoto = currentStudent.value?.fotoUrl || ''
+    if (request.fotoUrl && request.fotoUrl !== originalPhoto && currentStudent.value) {
       await updateStudent(userStudentId.value, {
         ...currentStudent.value,
         fotoUrl: request.fotoUrl
       })
     }
-    successMessage.value = 'Acceso y usuario creados exitosamente para el alumno.'
+    const createdUsername = mergeCreatedUserIntoState(createdUser, currentStudent.value)
+    const msg = createdUsername
+      ? `Cuenta de usuario @${createdUsername} creada exitosamente para ${userStudentName.value || 'el alumno'}.`
+      : 'Acceso y usuario creados exitosamente para el alumno.'
+    successMessage.value = msg
+    showToast(msg, 'success')
     showUserModal.value = false
-    await loadData()
+    await loadAllData(true, { silent: true })
     await loadUnprovisionedSummary()
+    notificationBellRef.value?.refresh?.({ silent: true })
   } catch (err) {
-    userErrorMessage.value = err.message || 'Error al generar acceso de alumno'
+    const msg = err.message || 'Error al generar acceso de alumno'
+    userErrorMessage.value = msg
+    showToast(msg, 'error')
   } finally {
     isSaving.value = false
   }
 }
 
 function onStudentPhotoSaved(eventData) {
-  capturedPhotoUrl.value = eventData.url
+  const normalizedUrl = extractMediaUrl(eventData)
+  if (!normalizedUrl) return
+  capturedPhotoUrl.value = normalizedUrl
   if (showUserModal.value) {
-    userStudentPhoto.value = eventData.url
+    userStudentPhoto.value = normalizedUrl
   } else {
-    editingStudentData.value.fotoUrl = eventData.url
+    editingStudentData.value = { ...(editingStudentData.value || {}), fotoUrl: normalizedUrl }
   }
-  successMessage.value = 'Fotografía capturada y asignada al alumno con éxito.'
+  showCameraModal.value = false
+  showToast('Fotografía capturada y asignada al alumno con éxito.', 'success')
+}
+
+function onStudentPhotoUploaded(uploadedUrl) {
+  const normalizedUrl = extractMediaUrl(uploadedUrl)
+  if (!normalizedUrl) return
+  capturedPhotoUrl.value = normalizedUrl
+  if (showUserModal.value) {
+    userStudentPhoto.value = normalizedUrl
+  } else {
+    editingStudentData.value = { ...(editingStudentData.value || {}), fotoUrl: normalizedUrl }
+  }
+  showToast('Fotografía subida y asignada al alumno con éxito.', 'success')
 }
 
 function getInitials(name, surname) {
@@ -696,11 +894,49 @@ function getInitials(name, surname) {
   <DashboardLayout
     role="SUPERVISOR"
     :username="supervisorName"
-    :foto-url="currentUser.persona?.fotoUrl || currentUser.fotoUrl || ''"
+    :foto-url="resolveMediaUrl(currentUser.persona?.fotoUrl || currentUser.fotoUrl || '')"
     :items="navItems"
     :active="activeView"
     @navigate="activeView = $event"
   >
+    <template #topbar-actions>
+      <NotificationBell
+        ref="notificationBellRef"
+        role="SUPERVISOR"
+        @navigate="handleNotificationNavigate"
+      />
+    </template>
+    <!-- Global Toast feedback from useAdminData() (used by embedded AdminTalleresView, AdminPagosView, etc.) -->
+    <Teleport to="body">
+      <transition name="toast-slide">
+        <div
+          v-if="toast.show"
+          class="toast-alert"
+          :class="toast.type"
+        >
+          <CheckCircle2
+            v-if="toast.type === 'success'"
+            :size="20"
+            class="toast-icon-svg"
+          />
+          <AlertCircle
+            v-else
+            :size="20"
+            class="toast-icon-svg"
+          />
+          <span class="toast-message-text">{{ toast.message }}</span>
+          <button
+            type="button"
+            class="toast-close"
+            title="Cerrar notificación"
+            @click="toast.show = false"
+          >
+            <X :size="16" />
+          </button>
+        </div>
+      </transition>
+    </Teleport>
+
     <!-- ALERTS FEEDBACK -->
     <Transition name="fade">
       <div v-if="errorMessage" class="alert-banner error" role="alert">
@@ -988,7 +1224,7 @@ function getInitials(name, surname) {
                   <td>
                     <div class="user-cell-mini">
                       <div class="avatar-mini">
-                        <img v-if="student.fotoUrl" :src="student.fotoUrl" alt="Foto" class="avatar-img-table" />
+                        <img v-if="resolveMediaUrl(student.fotoUrl)" :src="resolveMediaUrl(student.fotoUrl)" alt="Foto" class="avatar-img-table" />
                         <span v-else>{{ getInitials(student.nombre, student.apellidoPaterno) }}</span>
                       </div>
                       <strong>{{ student.nombre }} {{ student.apellidoPaterno }}</strong>
@@ -1212,7 +1448,7 @@ function getInitials(name, surname) {
                   <td>
                     <div class="user-cell-mini">
                       <div class="avatar-mini">
-                        <img v-if="pago.fotoUrl" :src="pago.fotoUrl" alt="Foto" class="avatar-img-table" />
+                        <img v-if="resolveMediaUrl(pago.fotoUrl)" :src="resolveMediaUrl(pago.fotoUrl)" alt="Foto" class="avatar-img-table" />
                         <span v-else>{{ pago.alumno ? pago.alumno.charAt(0).toUpperCase() : 'A' }}</span>
                       </div>
                       <strong>{{ pago.alumno }}</strong>
@@ -1350,6 +1586,20 @@ function getInitials(name, surname) {
 
           <div class="header-actions">
             <button
+              class="export-button"
+              @click="handleExportStudents"
+            >
+              <Download :size="18" />
+              Exportar CSV
+            </button>
+            <button
+              class="secondary-button import-excel-btn"
+              @click="showImportModal = true"
+            >
+              <FileSpreadsheet :size="18" />
+              Importar Excel / CSV
+            </button>
+            <button
               class="primary-button"
               @click="openCreateStudentModal"
             >
@@ -1395,10 +1645,13 @@ function getInitials(name, surname) {
 
           <AlumnoTable
             :alumnos="filteredStudents"
+            :usuarios="data.usuarios || []"
             @edit="handleEditStudent"
             @deactivate="handleDeactivateStudent"
+            @activate="handleActivateStudent"
+            @delete="handleDeleteStudent"
             @view-credential="handleViewCredential"
-            @open-user-modal="handleOpenUserModal"
+            @create-user="handleOpenUserModal"
           />
         </div>
       </section>
@@ -1485,6 +1738,7 @@ function getInitials(name, surname) {
       @close="showStudentModal = false"
       @save="handleSaveStudent"
       @open-camera="showCameraModal = true"
+      @photo-uploaded="onStudentPhotoUploaded"
       @clear-photo="capturedPhotoUrl = ''; editingStudentData.fotoUrl = ''"
     />
 
@@ -1506,6 +1760,7 @@ function getInitials(name, surname) {
       @close="showUserModal = false"
       @confirm="handleConfirmStudentUser"
       @open-camera="showCameraModal = true"
+      @photo-uploaded="onStudentPhotoUploaded"
     />
 
     <!-- Modal 4: Cámara Web / Móvil para Foto -->
@@ -1516,7 +1771,13 @@ function getInitials(name, surname) {
       title="Tomar Foto del Alumno"
       @close="showCameraModal = false"
       @photo-saved="onStudentPhotoSaved"
-      @saved="onStudentPhotoSaved"
+    />
+
+    <!-- Modal 5: Importación Masiva Excel / CSV -->
+    <AlumnoImportModal
+      :show="showImportModal"
+      @close="showImportModal = false"
+      @imported="handleStudentsImported"
     />
 
     <!-- Asistente de IA contextual exclusivo para Supervisión -->

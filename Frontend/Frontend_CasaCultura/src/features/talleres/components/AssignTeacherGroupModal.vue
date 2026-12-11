@@ -1,6 +1,8 @@
 <script setup>
 import { reactive, watch, ref } from 'vue'
-import { X, UserCheck } from 'lucide-vue-next'
+import { X, Users } from 'lucide-vue-next'
+import { useUnsavedChangesModal } from '../../../composables/useUnsavedChangesModal.js'
+import MultiTeacherPicker from './MultiTeacherPicker.vue'
 
 const props = defineProps({
   show: {
@@ -30,22 +32,60 @@ const emit = defineEmits(['close', 'save'])
 const form = reactive({
   grupoId: '',
   nombreGrupo: '',
-  docenteId: '',
+  docenteIds: [],
   fechaInicio: new Date().toISOString().slice(0, 10),
   fechaFin: ''
 })
 
+const initialTeacherIds = ref([])
 const errors = ref({})
 
+function isFormDirty() {
+  const current = [...(form.docenteIds || [])].sort().join(',')
+  const initial = [...(initialTeacherIds.value || [])].sort().join(',')
+  return current !== initial
+}
+
+const { handleBackdropMouseDown, handleBackdropMouseUp, handleCloseAttempt } = useUnsavedChangesModal(
+  isFormDirty,
+  () => emit('close')
+)
+
+function extractTeacherIds(g) {
+  if (!g) return []
+  const ids = new Set()
+  if (Array.isArray(g.docentesAsignados)) {
+    g.docentesAsignados.forEach((d) => {
+      if (d?.id) ids.add(Number(d.id))
+    })
+  }
+  if (Array.isArray(g.docenteIds)) {
+    g.docenteIds.forEach((id) => {
+      if (id) ids.add(Number(id))
+    })
+  }
+  if (Array.isArray(g.docentes)) {
+    g.docentes.forEach((d) => {
+      if (d?.id) ids.add(Number(d.id))
+    })
+  }
+  if (g.docenteAsignado?.id) {
+    ids.add(Number(g.docenteAsignado.id))
+  }
+  return Array.from(ids)
+}
+
 watch(
-  () => props.group,
-  (g) => {
-    if (g) {
+  () => [props.show, props.group],
+  ([show, g]) => {
+    if (show && g) {
+      const ids = extractTeacherIds(g)
       form.grupoId = g.id
       form.nombreGrupo = `${props.courseName ? props.courseName + ' - ' : ''}${g.nombreGrupo || ''}`
-      form.docenteId = g.docenteAsignado?.id || ''
-      form.fechaInicio = new Date().toISOString().slice(0, 10)
-      form.fechaFin = ''
+      form.docenteIds = [...ids]
+      initialTeacherIds.value = [...ids]
+      form.fechaInicio = g.asignacionActual?.fechaInicio || new Date().toISOString().slice(0, 10)
+      form.fechaFin = g.asignacionActual?.fechaFin || ''
       errors.value = {}
     }
   },
@@ -55,7 +95,6 @@ watch(
 function validate() {
   errors.value = {}
   if (!form.grupoId) errors.value.grupoId = 'El grupo es obligatorio.'
-  if (!form.docenteId) errors.value.docenteId = 'Selecciona un instructor/docente.'
   if (!form.fechaInicio) errors.value.fechaInicio = 'La fecha de inicio es requerida.'
   if (form.fechaInicio && form.fechaFin && form.fechaFin < form.fechaInicio) {
     errors.value.fechaFin = 'La fecha de fin debe ser posterior a la de inicio.'
@@ -67,7 +106,7 @@ function handleSubmit() {
   if (!validate()) return
   emit('save', {
     grupoId: Number(form.grupoId),
-    docenteId: Number(form.docenteId),
+    docenteIds: [...form.docenteIds],
     fechaInicio: form.fechaInicio,
     fechaFin: form.fechaFin || null
   })
@@ -78,14 +117,16 @@ function handleSubmit() {
   <div
     v-if="show"
     class="modal-backdrop"
-    @mousedown="onBackdropMouseDown" @mouseup="onBackdropMouseUp"
+    @mousedown="handleBackdropMouseDown"
+    @mouseup="handleBackdropMouseUp"
   >
-    <div class="modal-card">
+    <div class="modal-card modal-card-wide">
       <div class="modal-header">
-        <h3>Asignar Instructor: {{ form.nombreGrupo }}</h3>
+        <h3>Docentes a Cargo: {{ form.nombreGrupo }}</h3>
         <button
           class="modal-close"
-          @click="emit('close')"
+          type="button"
+          @click="handleCloseAttempt"
         >
           <X :size="20" />
         </button>
@@ -94,29 +135,21 @@ function handleSubmit() {
       <form @submit.prevent="handleSubmit">
         <div class="modal-body">
           <div class="context-banner">
-            <UserCheck :size="18" />
-            <span>Asignando instructor a: <strong>{{ form.nombreGrupo }}</strong></span>
+            <Users :size="18" />
+            <span>Gestionando equipo docente de: <strong>{{ form.nombreGrupo }}</strong></span>
           </div>
 
           <div class="field">
-            <label>Selecciona al Docente / Instructor *</label>
-            <select
-              v-model="form.docenteId"
-              :class="{ 'has-error': errors.docenteId }"
-            >
-              <option value="">Selecciona al docente para este grupo...</option>
-              <option
-                v-for="d in docentes"
-                :key="d.id"
-                :value="d.id"
-              >
-                {{ d.nombre }} {{ d.apellidoPaterno }} {{ d.apellidoMaterno || '' }} ({{ d.especialidad || 'General' }})
-              </option>
-            </select>
-            <span v-if="errors.docenteId" class="error-text">{{ errors.docenteId }}</span>
+            <MultiTeacherPicker
+              v-model="form.docenteIds"
+              :docentes="docentes"
+              label="Docentes asignados al grupo (puedes asignar 3 o más)"
+              helper-text="Agrega o quita docentes dinámicamente. No se permiten duplicados en el mismo grupo."
+              :disabled="isSaving"
+            />
           </div>
 
-          <div class="form-grid-2">
+          <div class="form-grid-2" style="margin-top: 14px;">
             <div class="field">
               <label>Fecha de Inicio de Asignación *</label>
               <input
@@ -131,7 +164,9 @@ function handleSubmit() {
               <input
                 v-model="form.fechaFin"
                 type="date"
+                :class="{ 'has-error': errors.fechaFin }"
               />
+              <span v-if="errors.fechaFin" class="error-text">{{ errors.fechaFin }}</span>
             </div>
           </div>
         </div>
@@ -140,7 +175,7 @@ function handleSubmit() {
           <button
             type="button"
             class="btn-cancel"
-            @click="emit('close')"
+            @click="handleCloseAttempt"
           >
             Cancelar
           </button>
@@ -149,7 +184,7 @@ function handleSubmit() {
             class="btn-primary"
             :disabled="isSaving"
           >
-            {{ isSaving ? 'Guardando...' : 'Asignar Docente' }}
+            {{ isSaving ? 'Guardando...' : 'Guardar Docentes del Grupo' }}
           </button>
         </div>
       </form>

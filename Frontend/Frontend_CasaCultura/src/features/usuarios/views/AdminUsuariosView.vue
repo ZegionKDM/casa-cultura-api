@@ -13,16 +13,20 @@ import {
   CheckCircle2
 } from 'lucide-vue-next'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
+import { useRealtimeSync } from '../../../composables/useRealtimeSync.js'
 import { confirmAction } from '../../../composables/useConfirmDialog.js'
 import UsuarioTable from '../components/UsuarioTable.vue'
 import UsuarioFormModal from '../components/UsuarioFormModal.vue'
 import ResetPasswordModal from '../components/ResetPasswordModal.vue'
 import UnprovisionedUsersModal from '../components/UnprovisionedUsersModal.vue'
 import CameraCaptureModal from '../../../components/common/CameraCaptureModal.vue'
+import { extractMediaUrl, resolveMediaUrl } from '../../../utils/mediaUrl.js'
 import {
   createUser,
   updateUser,
   deactivateUser,
+  activateUser,
+  deleteUser,
   resetUserPassword,
   createStudent,
   generateStudentUser,
@@ -41,6 +45,7 @@ const props = defineProps({
 const emit = defineEmits(['users-updated'])
 
 const { data, showToast, loadAllData, exportToCsv } = useAdminData()
+const { subscribe: subscribeRealtime } = useRealtimeSync()
 
 const search = ref('')
 const sortBy = ref('RECIENTES') // 'RECIENTES' | 'ANTIGUOS' | 'NOMBRE_ASC' | 'NOMBRE_DESC'
@@ -76,12 +81,18 @@ function openUnprovisionedModal(alumno = null) {
 
 async function handleUnprovisionedUserCreated() {
   selectedUnprovisionedAlumno.value = null
-  await loadAllData(true)
+  await loadAllData(true, { silent: true })
   await loadUnprovisionedCount()
   emit('users-updated')
 }
 
 onMounted(async () => {
+  subscribeRealtime(
+    () => {
+      loadUnprovisionedCount()
+    },
+    { modules: ['ALUMNOS', 'DOCENTES', 'USUARIOS'], debounceMs: 300, deferWhenModalOpen: true }
+  )
   if (!data.usuarios?.length || !data.alumnos?.length || !data.roles?.length) {
     await loadAllData()
   }
@@ -129,12 +140,15 @@ function handleEditUser(user) {
   modalMode.value = 'edit'
   editingUserData.value = { ...user }
   modalCategory.value = getCategoryForUser(user)
-  capturedPhotoUrl.value = user.persona?.fotoUrl || user.fotoUrl || ''
+  capturedPhotoUrl.value = extractMediaUrl(user.persona?.fotoUrl || user.fotoUrl)
   showCreateModal.value = true
 }
 
 function onUserPhotoSaved(eventData) {
-  capturedPhotoUrl.value = eventData.url
+  const normalizedUrl = extractMediaUrl(eventData)
+  if (!normalizedUrl) return
+  capturedPhotoUrl.value = normalizedUrl
+  showCameraModal.value = false
   showToast('Fotografía capturada y asignada al usuario.', 'success')
 }
 
@@ -267,23 +281,67 @@ async function handleSaveUser({ type, id, payload }) {
   }
 }
 
+const currentUsername = computed(() => {
+  try {
+    const raw = window.localStorage?.getItem('casa-cultura-user') || window.sessionStorage?.getItem('casa-cultura-user')
+    if (!raw) return ''
+    const parsed = JSON.parse(raw)
+    return parsed?.nombreUsuario || parsed?.username || ''
+  } catch {
+    return ''
+  }
+})
+
 async function handleDeactivateUser(id) {
   const confirmed = await confirmAction({
-    title: 'Desactivar Usuario',
-    message: '¿Estás seguro de desactivar este usuario?',
-    confirmText: 'Desactivar',
+    title: 'Dar de Baja a Usuario',
+    message: 'La cuenta pasará a estado INACTIVO y ya no podrá iniciar sesión, pero seguirá visible para poder reactivarla después. ¿Deseas continuar?',
+    confirmText: 'Dar de baja',
+    cancelText: 'Cancelar',
+    variant: 'warning'
+  })
+  if (!confirmed) return
+  try {
+    await deactivateUser(id)
+    showToast('Usuario dado de baja (INACTIVO). Puedes activarlo nuevamente en cualquier momento.')
+    await loadAllData(true)
+    await loadUnprovisionedCount()
+    emit('users-updated')
+  } catch (err) {
+    showToast(err.message || 'Error al dar de baja al usuario', 'error')
+  }
+}
+
+async function handleActivateUser(id) {
+  try {
+    await activateUser(id)
+    showToast('Usuario activado exitosamente.')
+    await loadAllData(true)
+    await loadUnprovisionedCount()
+    emit('users-updated')
+  } catch (err) {
+    showToast(err.message || 'Error al activar el usuario', 'error')
+  }
+}
+
+async function handleDeleteUser(user) {
+  const username = user.nombreUsuario || `ID #${user.id}`
+  const confirmed = await confirmAction({
+    title: 'Eliminación Permanente de Usuario',
+    message: `¿Estás seguro de eliminar permanentemente la cuenta de acceso "@${username}"?\n\nEsta acción es irreversible. Si la cuenta pertenece a un alumno o docente, su expediente académico se conservará sin usuario de acceso.`,
+    confirmText: 'Eliminar permanentemente',
     cancelText: 'Cancelar',
     variant: 'danger'
   })
   if (!confirmed) return
   try {
-    await deactivateUser(id)
-    showToast('Usuario desactivado exitosamente.')
+    await deleteUser(user.id)
+    showToast(`Cuenta de usuario "@${username}" eliminada permanentemente.`)
     await loadAllData(true)
     await loadUnprovisionedCount()
     emit('users-updated')
   } catch (err) {
-    showToast(err.message || 'Error al desactivar usuario', 'error')
+    showToast(err.message || 'No se pudo eliminar el usuario', 'error')
   }
 }
 
@@ -528,7 +586,7 @@ function handleExport() {
               <td>
                 <div class="user-profile-cell">
                   <div class="avatar-cell">
-                    <img v-if="alumno.fotoUrl" :src="alumno.fotoUrl" alt="Foto" class="avatar-img-sm" />
+                    <img v-if="resolveMediaUrl(alumno.fotoUrl)" :src="resolveMediaUrl(alumno.fotoUrl)" alt="Foto" class="avatar-img-sm" />
                     <div v-else class="avatar-placeholder-sm">
                       <GraduationCap :size="16" />
                     </div>
@@ -574,9 +632,12 @@ function handleExport() {
       <UsuarioTable
         v-else
         :usuarios="filteredUsuarios"
+        :current-username="currentUsername"
         @edit="handleEditUser"
         @change-password="openPasswordModal"
         @deactivate="handleDeactivateUser"
+        @activate="handleActivateUser"
+        @delete="handleDeleteUser"
       />
     </div>
 
@@ -615,7 +676,6 @@ function handleExport() {
       title="Tomar Foto del Usuario"
       @close="showCameraModal = false"
       @photo-saved="onUserPhotoSaved"
-      @saved="onUserPhotoSaved"
     />
 
     <!-- Reset Password Modal -->

@@ -51,29 +51,31 @@ public class AsistenciaServiceImpl implements AsistenciaService {
             throw new IllegalArgumentException("La credencial QR es obligatoria.");
         }
 
-        // 1. Validar existencia del alumno por matrícula (directo) o hash de credencial
-        Optional<Alumno> alumnoOpt = alumnoRepository.findByMatriculaIgnoreCaseAndEstado(rawCredential, EstadoRegistro.ACTIVO);
+        // 1. Validar existencia del alumno por matrícula (directo) o hash de credencial (sin filtrar por estado)
+        Optional<Alumno> alumnoOpt = alumnoRepository.findByMatriculaIgnoreCase(rawCredential);
         if (alumnoOpt.isEmpty()) {
-            alumnoOpt = alumnoRepository.findByQrCredentialHashAndEstado(
-                    CredentialHash.sha256(rawCredential.toUpperCase()), EstadoRegistro.ACTIVO);
+            alumnoOpt = alumnoRepository.findByQrCredentialHash(
+                    CredentialHash.sha256(rawCredential.toUpperCase()));
         }
         if (alumnoOpt.isEmpty()) {
-            alumnoOpt = alumnoRepository.findByQrCredentialHashAndEstado(
-                    CredentialHash.sha256(rawCredential), EstadoRegistro.ACTIVO);
+            alumnoOpt = alumnoRepository.findByQrCredentialHash(
+                    CredentialHash.sha256(rawCredential));
         }
         if (alumnoOpt.isEmpty()) {
-            alumnoOpt = alumnoRepository.findByQrCredentialHashAndEstado(rawCredential, EstadoRegistro.ACTIVO);
+            alumnoOpt = alumnoRepository.findByQrCredentialHash(rawCredential);
         }
 
         if (alumnoOpt.isEmpty()) {
-            Optional<Alumno> inactivoOpt = alumnoRepository.findByMatriculaIgnoreCase(rawCredential);
-            if (inactivoOpt.isPresent()) {
-                throw new IllegalArgumentException("El alumno(a) con matrícula '" + rawCredential + "' no cuenta con estatus ACTIVO (Estado: " + inactivoOpt.get().getEstado() + ").");
-            }
             throw new ResourceNotFoundException("Credencial QR o matrícula '" + rawCredential + "' no encontrada en el sistema.");
         }
 
         Alumno alumno = alumnoOpt.get();
+        if (alumno.getEstado() != EstadoRegistro.ACTIVO) {
+            String nombreInactivo = getNombreCompleto(alumno.getPersona(), alumno.getMatricula());
+            String estadoActual = alumno.getEstado() != null ? alumno.getEstado().name() : "INACTIVO";
+            throw new IllegalArgumentException(
+                    "Asistencia bloqueada: el alumno " + nombreInactivo + " se encuentra dado de baja (" + estadoActual + ").");
+        }
 
         // Auto-sincronización defensiva del hash de credencial si era divergente o nulo
         String expectedHash = CredentialHash.sha256(alumno.getMatricula().toUpperCase());
@@ -207,6 +209,15 @@ public class AsistenciaServiceImpl implements AsistenciaService {
             AsistenciaManualRequest request, String nombreUsuario, boolean docente) {
         Inscripcion inscripcion = inscripcionRepository.findById(request.getInscripcionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Inscripción no encontrada."));
+
+        Alumno alumno = inscripcion.getAlumno();
+        if (alumno.getEstado() != EstadoRegistro.ACTIVO) {
+            String nombreAlumno = getNombreCompleto(alumno.getPersona(), alumno.getMatricula());
+            String estadoActual = alumno.getEstado() != null ? alumno.getEstado().name() : "INACTIVO";
+            throw new IllegalArgumentException(
+                    "Asistencia bloqueada: el alumno " + nombreAlumno + " se encuentra dado de baja (" + estadoActual + ").");
+        }
+
         Horario horario = horarioRepository.findById(request.getHorarioId())
                 .orElseThrow(() -> new ResourceNotFoundException("Horario no encontrado."));
         if (!horario.getGrupo().getId().equals(inscripcion.getGrupo().getId())) {
@@ -285,6 +296,9 @@ public class AsistenciaServiceImpl implements AsistenciaService {
         for (Horario horario : horarios) {
             for (Inscripcion inscripcion : inscripcionRepository.findByGrupoAndEstado(
                     horario.getGrupo(), EstadoInscripcion.ACTIVA)) {
+                if (inscripcion.getAlumno().getEstado() != EstadoRegistro.ACTIVO) {
+                    continue;
+                }
                 if (asistenciaRepository.findByInscripcionAndHorarioAndFecha(
                         inscripcion, horario, fecha).isPresent()) {
                     continue;

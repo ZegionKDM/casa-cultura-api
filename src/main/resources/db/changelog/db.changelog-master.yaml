@@ -1,3 +1,11 @@
 databaseChangeLog:
   - include:
       file: db/changelog/001-must-change-password.sql
+  - include:
+      file: db/changelog/002-grupo-docentes.sql
+  - include:
+      file: db/changelog/003-persona-curp.sql
+  - include:
+      file: db/changelog/004-oferta-costos.sql
+  - include:
+      file: db/changelog/005-bitacora-auditoria-usuario.sql

@@ -1,6 +1,7 @@
 package CasaCulturaAPI.feature.docentes.controller;
 
 import CasaCulturaAPI.feature.docentes.dto.request.AsignacionDocenteRequest;
+import CasaCulturaAPI.feature.docentes.dto.request.GrupoDocentesSyncRequest;
 import CasaCulturaAPI.shared.dto.ApiResponse;
 import CasaCulturaAPI.feature.docentes.service.AsignacionDocenteService;
 import CasaCulturaAPI.util.Constants;
@@ -19,10 +20,30 @@ public class AsignacionDocenteController {
     private final AsignacionDocenteService service;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
     public ResponseEntity<ApiResponse<?>> asignar(@Valid @RequestBody AsignacionDocenteRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(new ApiResponse<>(true,
                 "Docente asignado correctamente.", service.asignar(request)));
+    }
+
+    @PutMapping("/grupo/{grupoId}/docentes")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> sincronizarDocentesGrupo(
+            @PathVariable Long grupoId,
+            @RequestBody(required = false) GrupoDocentesSyncRequest request) {
+        return ResponseEntity.ok(new ApiResponse<>(true,
+                "Docentes del grupo actualizados correctamente.",
+                service.sincronizarDocentesGrupo(grupoId, request)));
+    }
+
+    @DeleteMapping("/grupo/{grupoId}/docente/{docenteId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> quitarDocenteDeGrupo(
+            @PathVariable Long grupoId,
+            @PathVariable Long docenteId) {
+        service.quitarDocenteDeGrupo(grupoId, docenteId);
+        return ResponseEntity.ok(new ApiResponse<>(true,
+                "Docente retirado del grupo correctamente.", null));
     }
 
     @GetMapping

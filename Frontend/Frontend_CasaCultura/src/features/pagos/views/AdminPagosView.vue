@@ -33,6 +33,11 @@ import {
   notifyIndividualPayment,
   notifyIndividualEnrollment
 } from '../../../services/superAdminService.js'
+import {
+  analyzeEnrollmentPayments,
+  getOfferBillingConfig,
+  resolvePaymentAmount
+} from '../../../utils/workshopBilling.js'
 
 const props = defineProps({
   allowModifications: {
@@ -139,19 +144,11 @@ const onlyDueSoon = ref(false) // Toggle for <= 7 days in AL_CORRIENTE
 const paymentStatusFilter = ref('ALL')
 const paymentConceptFilter = ref('ALL')
 
-function getMonthName(baseDate, offsetMonths) {
-  const d = new Date(baseDate.getFullYear(), baseDate.getMonth() + offsetMonths, 1)
-  const monthName = d.toLocaleDateString('es-MX', { month: 'long', year: 'numeric' })
-  return monthName.charAt(0).toUpperCase() + monthName.slice(1)
-}
-
-// Master Enrollment Payment Analysis
+// Master Enrollment Payment Analysis (dinámico según configuración de costos del taller)
 const allAnalyzedEnrollments = computed(() => {
   const inscripciones = (data.inscripciones || []).filter(i => i.estado === 'ACTIVA' || !i.estado)
   const allPagos = data.pagos || []
   const now = new Date()
-  const currentYear = now.getFullYear()
-  const currentMonth = now.getMonth()
 
   return inscripciones.map(i => {
     const al = (data.alumnos || []).find(a => a.id === i.alumnoId)
@@ -159,206 +156,15 @@ const allAnalyzedEnrollments = computed(() => {
     const ofr = grp ? (data.ofertas || []).find(o => o.id === grp.ofertaId) : null
     const crs = ofr ? (data.cursos || []).find(c => c.id === ofr.cursoId) : null
 
-    const alumno = i.alumno || (al ? `${al.nombre} ${al.apellidoPaterno} ${al.apellidoMaterno || ''}`.trim() : 'Alumno')
-    const matricula = i.matricula || al?.matricula || ''
-    const fotoUrl = al?.fotoUrl || i.fotoUrl || ''
-    const nombreGrupo = grp?.nombreGrupo || i.grupo || 'Grupo'
-    const taller = crs?.nombre || grp?.curso || 'Taller Cultural'
-    const cursoId = crs?.id || ofr?.cursoId || ''
-
-    // Modality: Summer course vs Regular
-    const isVerano = Boolean(
-      /verano/i.test(ofr?.tipo || '') ||
-      /verano/i.test(crs?.nombre || '') ||
-      /verano/i.test(grp?.nombreGrupo || '')
-    )
-
-    // Payments registered for this enrollment
-    const enrollmentPagos = allPagos.filter(p => p.inscripcionId === i.id)
-    const paidPagos = enrollmentPagos.filter(p => p.estado === 'PAGADO')
-
-    // Dates
-    const startDate = ofr?.fechaInicio
-      ? new Date(ofr.fechaInicio + 'T00:00:00')
-      : (i.fechaInscripcion ? new Date(i.fechaInscripcion + 'T00:00:00') : new Date(currentYear, currentMonth, 1))
-    const endDate = ofr?.fechaFin
-      ? new Date(ofr.fechaFin + 'T00:00:00')
-      : new Date(startDate.getFullYear(), startDate.getMonth() + 6, 1)
-
-    // Duration in months:
-    const totalMonths = Math.max(1, (endDate.getFullYear() - startDate.getFullYear()) * 12 + (endDate.getMonth() - startDate.getMonth()) + 1)
-    // Month 1 is covered by Inscription. The remaining months are mensualidades:
-    const totalMensualidades = Math.max(1, totalMonths - 1)
-
-    let elapsedTotalMonths = 0
-    if (now >= startDate) {
-      elapsedTotalMonths = Math.min(totalMonths, (now.getFullYear() - startDate.getFullYear()) * 12 + (now.getMonth() - startDate.getMonth()) + 1)
-    }
-    // Number of mensualidades elapsed so far:
-    const elapsedMensualidades = Math.max(0, elapsedTotalMonths - 1)
-
-    let itemResult = {
-      id: i.id,
-      alumnoId: i.alumnoId,
-      alumno,
-      matricula,
-      fotoUrl,
-      grupoId: i.grupoId,
-      nombreGrupo,
-      taller,
-      cursoId,
-      isVerano,
-      fechaInscripcion: i.fechaInscripcion,
-      paidCount: paidPagos.length,
-      apartado: 'PENDIENTES',
-      statusCode: 'INSCRIPCION_PENDIENTE',
-      statusLabel: 'Inscripción Pendiente',
-      conceptoDetalle: '',
-      infoSubtexto: '',
-      montoCalculado: 0,
-      montoTexto: '',
-      esCuotaFija: true,
-      isHighlightedYellow: false,
-      alertNotice: '',
-      suggestedTipoPago: 'INSCRIPCION',
-      suggestedMonto: 500,
-      suggestedPeriodo: getMonthName(startDate, 0),
-      nextDueDateString: startDate.toISOString().slice(0, 10)
-    }
-
-    // CASE 1: SUMMER COURSE (Pago único)
-    if (isVerano) {
-      const hasPaidVerano = paidPagos.some(p => p.tipoPago === 'CURSO_VERANO' || p.tipoPago === 'INSCRIPCION' || (p.estado === 'PAGADO' && Number(p.monto) > 0))
-      if (hasPaidVerano) {
-        const pago = paidPagos.find(p => p.tipoPago === 'CURSO_VERANO' || p.tipoPago === 'INSCRIPCION') || paidPagos[0]
-        itemResult.apartado = 'AL_CORRIENTE'
-        itemResult.statusCode = 'PAGADO_COMPLETO'
-        itemResult.statusLabel = 'Pagado Completo'
-        itemResult.conceptoDetalle = 'Curso de Verano (Pago Único)'
-        itemResult.infoSubtexto = `Cuota única cubierta ($${(Number(pago?.monto) || 0).toLocaleString()} MXN)`
-        itemResult.montoTexto = 'Cubierto'
-        itemResult.esCuotaFija = false
-        itemResult.isHighlightedYellow = false
-        itemResult.suggestedTipoPago = 'CURSO_VERANO'
-        itemResult.suggestedMonto = ''
-      } else {
-        itemResult.apartado = 'PENDIENTES'
-        itemResult.statusCode = 'PENDIENTE_VERANO'
-        itemResult.statusLabel = 'Verano Pendiente'
-        itemResult.conceptoDetalle = 'Curso de Verano (Pago Único)'
-        itemResult.infoSubtexto = 'Cuota libre por acordar con el responsable'
-        itemResult.montoTexto = 'Monto Libre'
-        itemResult.esCuotaFija = false
-        itemResult.montoCalculado = 0
-        itemResult.suggestedTipoPago = 'CURSO_VERANO'
-        itemResult.suggestedMonto = ''
-        itemResult.suggestedPeriodo = ofr?.tipo || `Verano ${currentYear}`
-        itemResult.nextDueDateString = startDate.toISOString().slice(0, 10)
-      }
-      return itemResult
-    }
-
-    // CASE 2: REGULAR COURSE (Inscripción $500 fija para Mes 1 + Mensualidad $400 fija para los 5 meses restantes)
-    const hasPaidInscripcion = paidPagos.some(p => p.tipoPago === 'INSCRIPCION')
-    const paidMonthsCount = paidPagos.filter(p => p.tipoPago === 'MENSUALIDAD').length
-
-    if (!hasPaidInscripcion) {
-      // Unpaid inscription
-      const overdueMonths = Math.max(0, elapsedMensualidades - paidMonthsCount)
-      itemResult.apartado = 'PENDIENTES'
-      itemResult.statusCode = 'INSCRIPCION_PENDIENTE'
-      itemResult.suggestedTipoPago = 'INSCRIPCION'
-      itemResult.suggestedMonto = 500
-      itemResult.suggestedPeriodo = getMonthName(startDate, 0)
-      itemResult.nextDueDateString = startDate.toISOString().slice(0, 10)
-
-      if (overdueMonths > 0) {
-        itemResult.statusLabel = 'Inscripción y Mensualidad'
-        itemResult.conceptoDetalle = `Inscripción + ${overdueMonths} ${overdueMonths === 1 ? 'mensualidad' : 'mensualidades'}`
-        itemResult.infoSubtexto = `Falta pago de inscripción ($500) y ${overdueMonths} mensualidad(es) de taller transcurrida(s)`
-        itemResult.montoCalculado = 500 + (overdueMonths * 400)
-        itemResult.montoTexto = `$${(500 + (overdueMonths * 400)).toLocaleString()} MXN`
-      } else {
-        itemResult.statusLabel = 'Inscripción Pendiente'
-        itemResult.conceptoDetalle = 'Inscripción Reglamentaria'
-        itemResult.infoSubtexto = `Cuota oficial fija de ingreso al taller cultural ($500) para ${itemResult.suggestedPeriodo}`
-        itemResult.montoCalculado = 500
-        itemResult.montoTexto = '$500.00 MXN'
-      }
-      itemResult.esCuotaFija = true
-      return itemResult
-    }
-
-    // Inscription is paid! Month 1 is covered. Check monthly fees (totalMensualidades = totalMonths - 1):
-    if (paidMonthsCount < elapsedMensualidades) {
-      // Overdue monthly fees
-      const overdueMonths = elapsedMensualidades - paidMonthsCount
-      itemResult.apartado = 'PENDIENTES'
-      itemResult.statusCode = 'MENSUALIDAD_ATRASADA'
-      itemResult.statusLabel = `Mensualidad Retrasada (${overdueMonths} ${overdueMonths === 1 ? 'mes' : 'meses'})`
-      itemResult.conceptoDetalle = `Mensualidad de Taller (${overdueMonths} ${overdueMonths === 1 ? 'mes atrasado' : 'meses atrasados'})`
-      itemResult.infoSubtexto = `Inscripción cubierta. Pagadas ${paidMonthsCount} de ${totalMensualidades} mensualidades.`
-      itemResult.montoCalculado = overdueMonths * 400
-      itemResult.montoTexto = `$${(overdueMonths * 400).toLocaleString()} MXN`
-      itemResult.esCuotaFija = true
-      itemResult.suggestedTipoPago = 'MENSUALIDAD'
-      itemResult.suggestedMonto = 400
-      const unpaidMonthIndex = 1 + paidMonthsCount
-      itemResult.suggestedPeriodo = getMonthName(startDate, unpaidMonthIndex)
-      const nextDue = new Date(startDate.getFullYear(), startDate.getMonth() + unpaidMonthIndex, 1)
-      itemResult.nextDueDateString = nextDue.toISOString().slice(0, 10)
-      return itemResult
-    }
-
-    if (paidMonthsCount >= totalMensualidades) {
-      // Completed all monthly fees for the course!
-      itemResult.apartado = 'AL_CORRIENTE'
-      itemResult.statusCode = 'PAGADO_COMPLETO'
-      itemResult.statusLabel = 'Ciclo Pagado Completo'
-      itemResult.conceptoDetalle = 'Taller Cubierto al 100%'
-      itemResult.infoSubtexto = `Inscripción y todas las mensualidades pagadas (${paidMonthsCount}/${totalMensualidades})`
-      itemResult.montoTexto = 'Todo Cubierto'
-      itemResult.esCuotaFija = false
-      itemResult.isHighlightedYellow = false
-      return itemResult
-    }
-
-    // Up to date with past months! Next monthly fee is due at (1 + paidMonthsCount):
-    itemResult.apartado = 'AL_CORRIENTE'
-    const nextMonthIndex = 1 + paidMonthsCount
-    const nextDueMonth = new Date(startDate.getFullYear(), startDate.getMonth() + nextMonthIndex, 1)
-    const nextDueDateStr = nextDueMonth.toISOString().slice(0, 10)
-    itemResult.nextDueDateString = nextDueDateStr
-
-    const diffMs = nextDueMonth.getTime() - now.getTime()
-    const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24))
-
-    itemResult.suggestedTipoPago = 'MENSUALIDAD'
-    itemResult.suggestedMonto = 400
-    itemResult.suggestedPeriodo = getMonthName(startDate, nextMonthIndex)
-    itemResult.montoTexto = '$400.00 MXN'
-    itemResult.esCuotaFija = true
-
-    // YELLOW ALERT: <= 7 DAYS TO DUE DATE
-    if (diffDays <= 7) {
-      itemResult.statusCode = 'PROXIMO_A_VENCER'
-      itemResult.statusLabel = 'Próximo a Vencer'
-      itemResult.conceptoDetalle = `Mensualidad de ${itemResult.suggestedPeriodo} (${paidMonthsCount}/${totalMensualidades} pagadas)`
-      itemResult.infoSubtexto = `Inscripción cubierta. Próxima cuota mensual vence el ${nextDueMonth.toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })}.`
-      itemResult.alertNotice = diffDays <= 0
-        ? '¡Vence hoy o ya inició el nuevo periodo! Registrar el siguiente pago.'
-        : `Faltan ${diffDays} día(s) (1 semana o menos). Requiere registrar el siguiente pago.`
-      itemResult.isHighlightedYellow = true
-    } else {
-      itemResult.statusCode = 'AL_CORRIENTE'
-      itemResult.statusLabel = 'Al Corriente'
-      itemResult.conceptoDetalle = `Al corriente (${paidMonthsCount}/${totalMensualidades} mensualidades pagadas)`
-      itemResult.infoSubtexto = `Próximo corte el ${nextDueMonth.toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })} (en ${diffDays} días)`
-      itemResult.alertNotice = ''
-      itemResult.isHighlightedYellow = false
-    }
-
-    return itemResult
+    return analyzeEnrollmentPayments({
+      inscripcion: i,
+      alumno: al,
+      grupo: grp,
+      oferta: ofr,
+      curso: crs,
+      pagos: allPagos,
+      now
+    })
   })
 })
 
@@ -378,7 +184,10 @@ const dueSoonCount = computed(() => {
 const paymentsStats = computed(() => {
   const allPagos = data.pagos || []
   const paidPagos = allPagos.filter(p => p.estado === 'PAGADO')
-  const totalPaidAmt = paidPagos.reduce((acc, p) => acc + (Number(p.monto) || (p.tipoPago === 'INSCRIPCION' ? 500 : 400)), 0)
+  const totalPaidAmt = paidPagos.reduce(
+    (acc, p) => acc + resolvePaymentAmount(p, data.ofertas, data.grupos, data.inscripciones),
+    0
+  )
   const totalPendingAmt = pendingStudents.value.reduce((acc, e) => acc + (e.montoCalculado || 0), 0)
 
   return {
@@ -455,6 +264,7 @@ const filteredPagos = computed(() => {
     const grp = insc ? (data.grupos || []).find(g => g.id === insc.grupoId) : null
     const ofr = grp ? (data.ofertas || []).find(o => o.id === grp.ofertaId) : null
     const crs = ofr ? (data.cursos || []).find(c => c.id === ofr.cursoId) : null
+    const billing = getOfferBillingConfig(ofr)
 
     return {
       ...p,
@@ -464,7 +274,10 @@ const filteredPagos = computed(() => {
       grupo: p.grupo || grp?.nombreGrupo || 'Grupo Cultural',
       taller: crs?.nombre || grp?.curso || '',
       cursoId: crs?.id || ofr?.cursoId || '',
-      monto: Number(p.monto) || (p.tipoPago === 'INSCRIPCION' ? 500 : 400),
+      cobraInscripcion: billing.cobraInscripcion,
+      costoInscripcion: billing.costoInscripcion,
+      costoMensualidad: billing.costoMensualidad,
+      monto: resolvePaymentAmount(p, data.ofertas, data.grupos, data.inscripciones),
       fechaPago: p.fechaPago ? p.fechaPago.slice(0, 10) : '',
       fechaVencimiento: p.fechaVencimiento ? p.fechaVencimiento.slice(0, 10) : ''
     }
@@ -705,7 +518,7 @@ function handleExport() {
       >
         <div>
           <strong>Apartado de Pagos Pendientes y Atrasados:</strong>
-          <span> Alumnos que adeudan cuota fija de inscripción ($500.00 MXN para el primer mes), mensualidades atrasadas ($400.00 MXN/mes) o curso de verano con cuota libre pendiente.</span>
+          <span> Alumnos que adeudan inscripción (si el taller la cobra), mensualidades atrasadas según la cuota configurada por taller o curso de verano con cuota libre pendiente.</span>
         </div>
       </div>
 
@@ -715,7 +528,7 @@ function handleExport() {
       >
         <div>
           <strong>Apartado de Alumnos al Corriente:</strong>
-          <span> Alumnos con inscripción cubierta y mensualidades al día. Las mensualidades con fecha de pago a <strong>1 semana o menos (≤ 7 días) se resaltan en amarillo</strong> para registrar oportunamente su siguiente cuota ($400.00 MXN).</span>
+          <span> Alumnos con cuotas al día según la configuración de su taller. Las mensualidades con fecha de pago a <strong>1 semana o menos (≤ 7 días) se resaltan en amarillo</strong> para registrar oportunamente su siguiente cuota mensual.</span>
         </div>
       </div>
 
@@ -759,7 +572,7 @@ function handleExport() {
             <Sun :size="15" />
             <select v-model="modalityFilter">
               <option value="ALL">Todas las Modalidades</option>
-              <option value="REGULAR">Talleres Regulares ($500 / $400)</option>
+              <option value="REGULAR">Talleres Regulares (Por Taller)</option>
               <option value="VERANO">Cursos de Verano (Monto Libre)</option>
             </select>
           </div>
@@ -781,8 +594,8 @@ function handleExport() {
               <Filter :size="15" />
               <select v-model="paymentConceptFilter">
                 <option value="ALL">Todos los Conceptos</option>
-                <option value="INSCRIPCION">Inscripciones ($500)</option>
-                <option value="MENSUALIDAD">Mensualidades ($400)</option>
+                <option value="INSCRIPCION">Inscripciones</option>
+                <option value="MENSUALIDAD">Mensualidades</option>
                 <option value="CURSO_VERANO">Curso de Verano</option>
                 <option value="RECARGO">Recargos</option>
               </select>

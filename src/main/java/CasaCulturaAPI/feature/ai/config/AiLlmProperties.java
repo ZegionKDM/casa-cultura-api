@@ -12,5 +12,6 @@ public class AiLlmProperties {
     private String model = "gemma4:e2b";
     private int timeoutSeconds = 60;
     private double temperature = 0.15;
+    private int numPredict = 420;
     private int maxHistoryMessages = 8;
 }

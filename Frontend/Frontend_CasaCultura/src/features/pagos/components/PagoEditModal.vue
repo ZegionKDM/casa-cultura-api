@@ -1,6 +1,12 @@
 <script setup>
-import { reactive, ref, watch } from 'vue'
-import { X, Calendar, DollarSign, Clock, AlertTriangle, CheckCircle2, Lock } from 'lucide-vue-next'
+import { reactive, ref, computed, watch } from 'vue'
+import { X, Clock, AlertTriangle, CheckCircle2, Lock } from 'lucide-vue-next'
+import {
+  DEFAULT_COSTO_INSCRIPCION,
+  DEFAULT_COSTO_MENSUALIDAD,
+  DEFAULT_COSTO_RECARGO,
+  formatMxn
+} from '../../../utils/workshopBilling.js'
 
 const props = defineProps({
   show: {
@@ -19,13 +25,29 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'save'])
 
+const workshopBilling = computed(() => {
+  const cobraInscripcion =
+    props.pago?.cobraInscripcion !== undefined && props.pago?.cobraInscripcion !== null
+      ? Boolean(props.pago.cobraInscripcion)
+      : true
+  const costoInscripcion =
+    props.pago?.costoInscripcion !== undefined && props.pago?.costoInscripcion !== null
+      ? Number(props.pago.costoInscripcion)
+      : DEFAULT_COSTO_INSCRIPCION
+  const costoMensualidad =
+    props.pago?.costoMensualidad !== undefined && props.pago?.costoMensualidad !== null
+      ? Number(props.pago.costoMensualidad)
+      : DEFAULT_COSTO_MENSUALIDAD
+  return { cobraInscripcion, costoInscripcion, costoMensualidad }
+})
+
 const form = reactive({
   id: null,
   inscripcionId: null,
   referencia: '',
   tipoPago: 'MENSUALIDAD',
   periodo: '',
-  monto: 400,
+  monto: DEFAULT_COSTO_MENSUALIDAD,
   estado: 'PAGADO',
   fechaPago: '',
   fechaVencimiento: ''
@@ -53,7 +75,9 @@ watch(
       form.referencia = val.referencia || ''
       form.tipoPago = val.tipoPago || 'MENSUALIDAD'
       form.periodo = val.periodo || ''
-      form.monto = val.monto !== undefined && val.monto !== null ? Number(val.monto) : 400
+      form.monto = val.monto !== undefined && val.monto !== null
+        ? Number(val.monto)
+        : (val.tipoPago === 'INSCRIPCION' ? workshopBilling.value.costoInscripcion : workshopBilling.value.costoMensualidad)
       form.fechaPago = val.fechaPago ? val.fechaPago.slice(0, 10) : ''
       form.fechaVencimiento = val.fechaVencimiento ? val.fechaVencimiento.slice(0, 10) : ''
       computeAutomaticStatus()
@@ -72,11 +96,11 @@ watch(
 
 function onPaymentConceptChange() {
   if (form.tipoPago === 'INSCRIPCION') {
-    form.monto = 500
+    form.monto = workshopBilling.value.costoInscripcion
   } else if (form.tipoPago === 'MENSUALIDAD') {
-    form.monto = 400
+    form.monto = workshopBilling.value.costoMensualidad
   } else if (form.tipoPago === 'RECARGO') {
-    form.monto = 150
+    form.monto = DEFAULT_COSTO_RECARGO
   }
 }
 
@@ -89,7 +113,9 @@ function blockInvalidNumberKeys(event) {
 function validate() {
   errors.value = {}
   if (!form.periodo?.trim()) errors.value.periodo = 'El periodo es obligatorio.'
-  if (!form.monto || Number(form.monto) <= 0) errors.value.monto = 'El monto debe ser mayor a 0.'
+  if (form.monto === '' || form.monto === null || form.monto === undefined || Number(form.monto) < 0) {
+    errors.value.monto = 'El monto debe ser válido.'
+  }
   if (form.estado === 'PAGADO' && !form.fechaPago) {
     errors.value.fechaPago = 'Indica la fecha en que se realizó el pago.'
   }
@@ -162,23 +188,28 @@ function handleSubmit() {
             <div class="field">
               <label>Concepto de Pago *</label>
               <select v-model="form.tipoPago" @change="onPaymentConceptChange">
-                <option value="INSCRIPCION">INSCRIPCIÓN ($500.00 MXN Fijo)</option>
-                <option value="MENSUALIDAD">MENSUALIDAD ($400.00 MXN Fijo)</option>
+                <option
+                  v-if="workshopBilling.cobraInscripcion || form.tipoPago === 'INSCRIPCION'"
+                  value="INSCRIPCION"
+                >
+                  INSCRIPCIÓN ({{ formatMxn(workshopBilling.costoInscripcion) }})
+                </option>
+                <option value="MENSUALIDAD">MENSUALIDAD ({{ formatMxn(workshopBilling.costoMensualidad) }})</option>
                 <option value="CURSO_VERANO">CURSO DE VERANO (Monto Libre)</option>
-                <option value="RECARGO">RECARGO / TRÁMITE ($150.00 MXN)</option>
+                <option value="RECARGO">RECARGO / TRÁMITE ({{ formatMxn(DEFAULT_COSTO_RECARGO) }})</option>
               </select>
             </div>
 
             <div class="field">
               <label>
                 Monto Pagado ($ MXN) *
-                <span v-if="form.tipoPago === 'INSCRIPCION' || form.tipoPago === 'MENSUALIDAD'" class="badge-tag-fixed">Fijo</span>
+                <span v-if="form.tipoPago === 'INSCRIPCION' || form.tipoPago === 'MENSUALIDAD'" class="badge-tag-fixed">Tarifa del Taller</span>
                 <span v-else-if="form.tipoPago === 'CURSO_VERANO'" class="badge-tag-free">Libre</span>
               </label>
               <input
                 v-model="form.monto"
                 type="number"
-                min="1"
+                min="0"
                 max="100000"
                 step="0.01"
                 :readonly="form.tipoPago === 'INSCRIPCION' || form.tipoPago === 'MENSUALIDAD'"

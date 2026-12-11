@@ -16,6 +16,8 @@ public interface UsuarioAccountService {
     UsuarioResponse obtenerPorNombre(String nombreUsuario);
     List<UsuarioResponse> listar();
     void desactivar(Long id);
+    void activar(Long id);
+    void eliminar(Long id);
     void cambiarPassword(String nombreUsuario, PasswordChangeRequest request);
     void resetPassword(Long id, PasswordResetRequest request);
 

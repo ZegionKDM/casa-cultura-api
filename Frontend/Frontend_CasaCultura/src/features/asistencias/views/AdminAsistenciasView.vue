@@ -235,8 +235,12 @@ function handleExport() {
 
     <!-- Attendance Modal Form -->
     <AsistenciaFormModal
-      v-if="showModal"
+      :show="showModal"
       :is-saving="isSaving"
+      :inscripciones="data.inscripciones || []"
+      :alumnos="data.alumnos || []"
+      :grupos="data.grupos || []"
+      :horarios="data.horarios || []"
       @close="showModal = false"
       @save="handleSaveAttendance"
     />
