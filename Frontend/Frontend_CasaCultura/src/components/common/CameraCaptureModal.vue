@@ -1,5 +1,5 @@
 <template>
-  <div v-if="show" class="camera-modal-backdrop" @click.self="handleClose">
+  <div v-if="show" class="camera-modal-backdrop" @mousedown="onBackdropMouseDown" @mouseup="onBackdropMouseUp">
     <div class="camera-modal-card">
       <!-- Modal Header -->
       <div class="modal-header">
@@ -9,7 +9,7 @@
           </div>
           <div>
             <h3>{{ title }}</h3>
-            <p class="subtitle">Alinea el rostro del alumno dentro del marco guía</p>
+            <p class="subtitle">Alinea el rostro dentro del marco guía (se optimiza a WebP ultra ligero)</p>
           </div>
         </div>
 
@@ -80,7 +80,7 @@
           <img :src="capturedImage" alt="Vista previa de foto" class="preview-image" />
           <div class="preview-badge">
             <Sparkles :size="14" />
-            <span>Fotografía capturada</span>
+            <span>Formato WebP ligero{{ optimizedFileSizeText ? ' · ' + optimizedFileSizeText : '' }}</span>
           </div>
         </div>
 
@@ -91,7 +91,7 @@
         <input
           ref="fileInputRef"
           type="file"
-          accept="image/jpeg,image/png,image/webp"
+          accept="image/jpeg,image/png,image/webp,image/*"
           class="hidden-input"
           @change="onFileSelected"
         />
@@ -121,16 +121,16 @@
           </div>
 
           <div class="footer-center">
-            <!-- Shutter Button -->
+            <!-- Shutter Trigger Button -->
             <button
               type="button"
-              class="btn-shutter"
+              class="shutter-button"
+              title="Tomar fotografía"
               :disabled="isLoadingCamera || !!cameraError"
-              title="Tomar foto ahora"
               @click="captureSnapshot"
             >
               <div class="shutter-inner">
-                <Camera :size="24" />
+                <Camera :size="22" />
               </div>
             </button>
           </div>
@@ -146,7 +146,7 @@
           </div>
         </template>
 
-        <!-- Controls during Preview Mode -->
+        <!-- Controls during Preview Mode (Photo snapped) -->
         <template v-else>
           <div class="footer-left">
             <button
@@ -187,7 +187,7 @@
 </template>
 
 <script setup>
-import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import {
   Camera,
   X,
@@ -199,6 +199,7 @@ import {
   Check
 } from 'lucide-vue-next'
 import { uploadStudentPhoto, uploadTeacherPhoto, uploadUserPhoto } from '@/services/archivoService'
+import { convertToWebP } from '@/utils/imageCompressor.js'
 
 const props = defineProps({
   show: {
@@ -235,6 +236,13 @@ const isFlashing = ref(false)
 const isUploading = ref(false)
 const capturedImage = ref(null)
 const capturedBlob = ref(null)
+const optimizedFileSize = ref(0)
+
+const optimizedFileSizeText = computed(() => {
+  if (!optimizedFileSize.value) return ''
+  const kb = Math.round(optimizedFileSize.value / 1024)
+  return `${kb} KB`
+})
 
 // Camera devices & facing mode
 const videoDevices = ref([])
@@ -273,6 +281,7 @@ onBeforeUnmount(() => {
 function resetState() {
   capturedImage.value = null
   capturedBlob.value = null
+  optimizedFileSize.value = 0
   cameraError.value = ''
   isUploading.value = false
 }
@@ -369,6 +378,7 @@ function captureSnapshot() {
   canvas.height = targetSize
 
   const ctx = canvas.getContext('2d')
+  if (!ctx) return
 
   // Calculate center square crop from video feed
   const videoWidth = video.videoWidth || 640
@@ -385,6 +395,9 @@ function captureSnapshot() {
     ctx.scale(-1, 1)
   }
 
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+
   ctx.drawImage(
     video,
     startX,
@@ -398,18 +411,25 @@ function captureSnapshot() {
   )
   ctx.restore()
 
-  // Convert canvas to Blob (JPEG high quality)
+  // Convert canvas to WebP Blob (ultra lightweight, high fidelity)
   canvas.toBlob(
     (blob) => {
       if (blob) {
-        capturedBlob.value = blob
+        const isWebP = blob.type === 'image/webp'
+        const ext = isWebP ? '.webp' : '.jpg'
+        const file = new File([blob], `foto_${props.entityType}_${Date.now()}${ext}`, {
+          type: blob.type || 'image/webp',
+          lastModified: Date.now()
+        })
+        capturedBlob.value = file
+        optimizedFileSize.value = blob.size
         capturedImage.value = URL.createObjectURL(blob)
         // Stop camera while previewing to save battery/resources
         stopCameraTracks()
       }
     },
-    'image/jpeg',
-    0.88
+    'image/webp',
+    0.85
   )
 }
 
@@ -419,6 +439,7 @@ function retakePhoto() {
   }
   capturedImage.value = null
   capturedBlob.value = null
+  optimizedFileSize.value = 0
   startCamera()
 }
 
@@ -428,7 +449,7 @@ function triggerFileInput() {
   }
 }
 
-function onFileSelected(event) {
+async function onFileSelected(event) {
   const file = event.target.files?.[0]
   if (!file) return
 
@@ -438,42 +459,22 @@ function onFileSelected(event) {
     return
   }
 
-  // Read and load onto canvas to square-crop and optimize
-  const img = new Image()
-  const reader = new FileReader()
-
-  reader.onload = (e) => {
-    img.onload = () => {
-      const canvas = canvasElement.value
-      const targetSize = 600
-      canvas.width = targetSize
-      canvas.height = targetSize
-      const ctx = canvas.getContext('2d')
-
-      const minDim = Math.min(img.width, img.height)
-      const startX = (img.width - minDim) / 2
-      const startY = (img.height - minDim) / 2
-
-      ctx.drawImage(img, startX, startY, minDim, minDim, 0, 0, targetSize, targetSize)
-
-      canvas.toBlob(
-        (blob) => {
-          if (blob) {
-            capturedBlob.value = blob
-            capturedImage.value = URL.createObjectURL(blob)
-            stopCameraTracks()
-          }
-        },
-        'image/jpeg',
-        0.88
-      )
-    }
-    img.src = e.target.result
+  try {
+    // Automatically convert any source image (JPG, PNG, WEBP) to highly compressed WebP 600x600
+    const result = await convertToWebP(file, {
+      targetSize: 600,
+      quality: 0.85,
+      fileName: `foto_${props.entityType}`
+    })
+    capturedBlob.value = result.file
+    optimizedFileSize.value = result.compressedSize
+    capturedImage.value = result.previewUrl
+    stopCameraTracks()
+  } catch (err) {
+    cameraError.value = err.message || 'Error al procesar y convertir la fotografía a formato ligero WebP.'
+  } finally {
+    event.target.value = ''
   }
-  reader.readAsDataURL(file)
-
-  // Reset input value so change fires again if same file selected
-  event.target.value = ''
 }
 
 async function confirmPhoto() {
@@ -503,6 +504,17 @@ async function confirmPhoto() {
   }
 }
 
+let isBackdropMouseDown = false
+function onBackdropMouseDown(e) {
+  isBackdropMouseDown = (e.target === e.currentTarget)
+}
+function onBackdropMouseUp(e) {
+  if (isBackdropMouseDown && e.target === e.currentTarget) {
+    handleClose()
+  }
+  isBackdropMouseDown = false
+}
+
 function handleClose() {
   stopCamera()
   emit('close')
@@ -513,14 +525,14 @@ function handleClose() {
 .camera-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.75);
-  backdrop-filter: blur(6px);
+  background-color: rgba(15, 23, 42, 0.65);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 1250;
   padding: 1rem;
-  animation: fadeIn 0.2s ease-out;
+  overscroll-behavior: contain;
+  animation: fadeIn 150ms ease-out;
 }
 
 .camera-modal-card {
@@ -592,7 +604,7 @@ function handleClose() {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: opacity 150ms ease-out, transform 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
 }
 
 .btn-icon:hover {
@@ -740,8 +752,7 @@ function handleClose() {
   position: absolute;
   top: 1rem;
   left: 1rem;
-  background: rgba(15, 23, 42, 0.75);
-  backdrop-filter: blur(4px);
+  background-color: rgba(15, 23, 42, 0.85);
   color: #38bdf8;
   padding: 0.35rem 0.75rem;
   border-radius: 9999px;
@@ -750,10 +761,15 @@ function handleClose() {
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
 }
 
-/* Footer Controls */
+.hidden-canvas,
+.hidden-input {
+  display: none !important;
+}
+
+/* Footer */
 .modal-footer {
   display: flex;
   align-items: center;
@@ -761,87 +777,110 @@ function handleClose() {
   padding: 1.25rem 1.5rem;
   background: #ffffff;
   border-top: 1px solid #e2e8f0;
-  gap: 1rem;
 }
 
-.footer-left,
-.footer-right {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
+.footer-left {
   flex: 1;
-}
-
-.footer-right {
-  justify-content: flex-end;
+  display: flex;
+  justify-content: flex-start;
 }
 
 .footer-center {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  flex: 0 0 auto;
 }
 
-/* Shutter Button */
-.btn-shutter {
+.footer-right {
+  flex: 1;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.actions-right {
+  gap: 0.75rem;
+}
+
+/* Shutter Trigger Button */
+.shutter-button {
   width: 68px;
   height: 68px;
   border-radius: 50%;
-  border: 4px solid #e2e8f0;
   background: #ffffff;
+  border: 4px solid #4f46e5;
+  padding: 4px;
   cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
-  transition: all 0.15s ease;
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.2);
+  box-shadow: 0 4px 14px rgba(79, 70, 229, 0.35);
 }
 
-.btn-shutter:hover:not(:disabled) {
-  border-color: #c7d2fe;
-  transform: scale(1.05);
+.shutter-button:hover:not(:disabled) {
+  transform: scale(1.06);
+  box-shadow: 0 6px 20px rgba(79, 70, 229, 0.45);
 }
 
-.btn-shutter:active:not(:disabled) {
-  transform: scale(0.95);
+.shutter-button:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
-.btn-shutter:disabled {
+.shutter-button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+  border-color: #cbd5e1;
 }
 
 .shutter-inner {
-  width: 52px;
-  height: 52px;
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
-  background: linear-gradient(135deg, #4f46e5, #4338ca);
+  background: #4f46e5;
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: background-color 0.15s ease;
 }
 
-/* Standard Buttons */
+.shutter-button:disabled .shutter-inner {
+  background: #cbd5e1;
+}
+
+/* General Buttons */
 .btn-secondary {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
   padding: 0.6rem 1rem;
-  background: #f8fafc;
-  color: #334155;
-  border: 1px solid #cbd5e1;
   border-radius: 0.625rem;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
   font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: opacity 150ms ease-out, transform 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: #f1f5f9;
+  background: #f8fafc;
   border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.btn-text {
+  background: transparent;
+  border: none;
+  color: #64748b;
+  font-size: 0.875rem;
+  font-weight: 600;
+  padding: 0.6rem 1rem;
+  border-radius: 0.625rem;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.btn-text:hover:not(:disabled) {
   color: #0f172a;
 }
 
@@ -850,53 +889,34 @@ function handleClose() {
   align-items: center;
   gap: 0.5rem;
   padding: 0.65rem 1.25rem;
-  background: #10b981;
-  color: #ffffff;
-  border: none;
   border-radius: 0.625rem;
-  font-size: 0.88rem;
+  border: none;
+  background: #4f46e5;
+  color: #ffffff;
+  font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
-  transition: all 0.15s ease;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25);
+  transition: opacity 150ms ease-out, transform 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
 }
 
 .btn-confirm:hover:not(:disabled) {
-  background: #059669;
-  box-shadow: 0 6px 16px rgba(16, 185, 129, 0.35);
+  background: #4338ca;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(79, 70, 229, 0.35);
 }
 
-.btn-confirm:disabled {
-  opacity: 0.7;
+.btn-confirm:disabled,
+.btn-secondary:disabled,
+.btn-text:disabled {
+  opacity: 0.6;
   cursor: not-allowed;
-}
-
-.btn-text {
-  background: none;
-  border: none;
-  color: #64748b;
-  font-size: 0.88rem;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.5rem;
-  transition: all 0.15s ease;
-}
-
-.btn-text:hover:not(:disabled) {
-  color: #0f172a;
-  background: #f1f5f9;
-}
-
-.hidden-canvas,
-.hidden-input {
-  display: none;
 }
 
 .spinner-small {
   width: 16px;
   height: 16px;
-  border: 2px solid rgba(255, 255, 255, 0.4);
+  border: 2px solid rgba(255, 255, 255, 0.3);
   border-top-color: #ffffff;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -907,25 +927,7 @@ function handleClose() {
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@media (max-width: 640px) {
-  .modal-footer {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .footer-left, .footer-right, .footer-center {
-    justify-content: center;
-    width: 100%;
-  }
-  .actions-right {
-    flex-direction: column-reverse;
-  }
-  .btn-confirm, .btn-secondary {
-    width: 100%;
-    justify-content: center;
-  }
+  from { opacity: 0; transform: scale(0.98); }
+  to { opacity: 1; transform: scale(1); }
 }
 </style>

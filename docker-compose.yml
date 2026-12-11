@@ -1,0 +1,73 @@
+services:
+  sigec_db:
+    image: postgres:16-alpine
+    container_name: sigec_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - sigec_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - sigec_net
+
+  sigec_backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sigec_backend
+    restart: unless-stopped
+    depends_on:
+      sigec_db:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://sigec_db:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      INITIAL_ADMIN_USER: ${INITIAL_ADMIN_USER}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD}
+      AI_LLM_BASE_URL: ${AI_LLM_BASE_URL:-http://host.docker.internal:11434}
+      AI_LLM_MODEL: ${AI_LLM_MODEL:-gemma4:e2b}
+      UPLOAD_DIR: /app/uploads
+      MAIL_HOST: ${MAIL_HOST:-smtp.gmail.com}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    expose:
+      - "8080"
+    volumes:
+      - sigec_uploads:/app/uploads
+    networks:
+      - sigec_net
+
+  sigec_frontend:
+    build:
+      context: ./Frontend/Frontend_CasaCultura
+      dockerfile: Dockerfile
+    container_name: sigec_frontend
+    restart: unless-stopped
+    depends_on:
+      - sigec_backend
+    ports:
+      - "${FRONTEND_PORT:-3002}:80"
+    networks:
+      - sigec_net
+
+volumes:
+  sigec_pgdata:
+  sigec_uploads:
+
+networks:
+  sigec_net:
+    driver: bridge

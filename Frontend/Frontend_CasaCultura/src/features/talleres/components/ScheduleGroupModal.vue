@@ -1,12 +1,17 @@
 <script setup>
-import { reactive, watch, ref } from 'vue'
+import { reactive, watch, ref, computed } from 'vue'
+import { useUnsavedChangesModal } from '../../../composables/useUnsavedChangesModal.js'
 import {
   X,
   Clock,
   CalendarDays,
   Trash2,
   Plus,
-  Sparkles
+  Sparkles,
+  Info,
+  AlertCircle,
+  UserCheck,
+  Check
 } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -25,10 +30,35 @@ const props = defineProps({
   courseName: {
     type: String,
     default: ''
+  },
+  docentes: {
+    type: Array,
+    default: () => []
+  },
+  asignacionesDocentes: {
+    type: Array,
+    default: () => []
+  },
+  horarios: {
+    type: Array,
+    default: () => []
+  },
+  grupos: {
+    type: Array,
+    default: () => []
   }
 })
 
 const emit = defineEmits(['close', 'save'])
+
+function isFormDirty() {
+  return false
+}
+
+const { handleBackdropMouseDown, handleBackdropMouseUp, handleCloseAttempt } = useUnsavedChangesModal(
+  isFormDirty,
+  () => emit('close')
+)
 
 const form = reactive({
   grupoId: '',
@@ -50,16 +80,70 @@ const weekDaysList = [
   { key: 'SUNDAY', label: 'Domingo', short: 'Dom' }
 ]
 
+const presetDaysMap = {
+  MWF: ['MONDAY', 'WEDNESDAY', 'FRIDAY'],
+  TTH: ['TUESDAY', 'THURSDAY'],
+  WEEKDAYS: ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'],
+  WEEKEND: ['SATURDAY', 'SUNDAY'],
+  SAT: ['SATURDAY']
+}
+
+const activeTeacherForGroup = computed(() => {
+  if (!form.grupoId) return null
+  const asig = (props.asignacionesDocentes || []).find(a => a.grupoId === Number(form.grupoId))
+  if (!asig) return null
+  return (props.docentes || []).find(d => d.id === asig.docenteId) || null
+})
+
+const otherSchedulesForSameTeacher = computed(() => {
+  if (!activeTeacherForGroup.value) return []
+  const teacherId = activeTeacherForGroup.value.id
+  const otherAsigs = (props.asignacionesDocentes || []).filter(
+    a => a.docenteId === teacherId && a.grupoId !== Number(form.grupoId)
+  )
+  const otherGroupIds = new Set(otherAsigs.map(a => a.grupoId))
+  return (props.horarios || []).filter(h => otherGroupIds.has(h.grupoId)).map(h => {
+    const grp = (props.grupos || []).find(g => g.id === h.grupoId)
+    return {
+      ...h,
+      nombreGrupo: grp ? (grp.nombreGrupo || grp.curso) : `Grupo #${h.grupoId}`
+    }
+  })
+})
+
+function checkTeacherSlotConflict(slot) {
+  if (!otherSchedulesForSameTeacher.value.length || !slot.horaInicio || !slot.horaFin || !slot.dias?.length) {
+    return null
+  }
+  const sStart = slot.horaInicio.length === 5 ? `${slot.horaInicio}:00` : slot.horaInicio
+  const sEnd = slot.horaFin.length === 5 ? `${slot.horaFin}:00` : slot.horaFin
+
+  for (const dia of slot.dias) {
+    const conflict = otherSchedulesForSameTeacher.value.find(h => {
+      if (h.dia !== dia) return false
+      const hStart = String(h.horaInicio).substring(0, 5) + ':00'
+      const hEnd = String(h.horaFin).substring(0, 5) + ':00'
+      return sStart < hEnd && sEnd > hStart
+    })
+    if (conflict) {
+      const dName = `${activeTeacherForGroup.value.nombre} ${activeTeacherForGroup.value.apellidoPaterno || ''}`.trim()
+      const dLabel = weekDaysList.find(w => w.key === dia)?.label || dia
+      return `Conflicto de horario: El docente ${dName} ya imparte clases el día ${dLabel} de ${String(conflict.horaInicio).substring(0, 5)} a ${String(conflict.horaFin).substring(0, 5)} en el grupo "${conflict.nombreGrupo}". Un mismo docente no puede dar clases en la misma hora.`
+    }
+  }
+  return null
+}
+
 watch(
   () => props.group,
   (g) => {
     if (g) {
       form.grupoId = g.id
-      form.nombreGrupo = `${props.courseName ? props.courseName + ' - ' : ''}${g.nombreGrupo || ''}`
+      form.nombreGrupo = g.nombreGrupo || 'Grupo'
+      errors.value = {}
       form.slots = [
         { dias: ['MONDAY', 'WEDNESDAY', 'FRIDAY'], horaInicio: '16:00', horaFin: '17:30' }
       ]
-      errors.value = {}
     }
   },
   { immediate: true }
@@ -78,17 +162,16 @@ function toggleSlotDay(slot, dayKey) {
 }
 
 function applySlotPreset(slot, preset) {
-  if (preset === 'MWF') {
-    slot.dias = ['MONDAY', 'WEDNESDAY', 'FRIDAY']
-  } else if (preset === 'TTH') {
-    slot.dias = ['TUESDAY', 'THURSDAY']
-  } else if (preset === 'WEEKDAYS') {
-    slot.dias = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY']
-  } else if (preset === 'WEEKEND') {
-    slot.dias = ['SATURDAY', 'SUNDAY']
-  } else if (preset === 'SAT') {
-    slot.dias = ['SATURDAY']
+  const target = presetDaysMap[preset]
+  if (target) {
+    slot.dias = [...target]
   }
+}
+
+function isPresetActive(slot, preset) {
+  const target = presetDaysMap[preset]
+  if (!slot?.dias || !target) return false
+  return target.length === slot.dias.length && target.every(d => slot.dias.includes(d))
 }
 
 function addSlot() {
@@ -123,6 +206,12 @@ function validate() {
       if (s.horaInicio && s.horaFin && s.horaFin <= s.horaInicio) {
         errors.value[`slot_${idx}_fin`] = 'La hora de fin debe ser posterior a la de inicio.'
       }
+
+      // Check conflict with other groups taught by the same teacher
+      const teacherConflict = checkTeacherSlotConflict(s)
+      if (teacherConflict) {
+        errors.value[`slot_${idx}_conflict`] = teacherConflict
+      }
     })
   }
   return Object.keys(errors.value).length === 0
@@ -141,14 +230,15 @@ function handleSubmit() {
   <div
     v-if="show"
     class="modal-backdrop"
-    @click.self="emit('close')"
+    @mousedown="handleBackdropMouseDown" @mouseup="handleBackdropMouseUp"
   >
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <h3>Programar Horarios: {{ form.nombreGrupo }}</h3>
         <button
           class="modal-close"
-          @click="emit('close')"
+          type="button"
+          @click="handleCloseAttempt"
         >
           <X :size="20" />
         </button>
@@ -156,9 +246,27 @@ function handleSubmit() {
 
       <form @submit.prevent="handleSubmit">
         <div class="modal-body">
+          <!-- Information notice on schedule compatibility -->
+          <div class="info-notice-card" style="margin-bottom: 14px;">
+            <Info :size="18" class="notice-icon" />
+            <p>
+              <strong>Regla de compatibilidad:</strong> Distintos docentes pueden dar clases a la misma hora (incluso en diferentes grupos de la misma disciplina). Lo único no permitido es que un mismo docente tenga clases simultáneas en más de un grupo.
+            </p>
+          </div>
+
           <div class="context-banner">
             <Clock :size="18" />
             <span>Programando horarios para: <strong>{{ form.nombreGrupo }}</strong></span>
+            <span v-if="courseName"> ({{ courseName }})</span>
+          </div>
+
+          <!-- Docente info banner if assigned -->
+          <div v-if="activeTeacherForGroup" class="context-banner" style="margin-top: 10px; margin-bottom: 14px; background: #f0fdf4; border-color: #bbf7d0; color: #166534;">
+            <UserCheck :size="16" />
+            <span>
+              Docente instructor del grupo: <strong>{{ activeTeacherForGroup.nombre }} {{ activeTeacherForGroup.apellidoPaterno || '' }}</strong>
+              <template v-if="activeTeacherForGroup.especialidad"> &bull; {{ activeTeacherForGroup.especialidad }}</template>
+            </span>
           </div>
 
           <div class="schedule-batch-container">
@@ -190,6 +298,7 @@ function handleSubmit() {
                 <button
                   type="button"
                   class="preset-chip"
+                  :class="{ active: isPresetActive(slot, 'MWF'), selected: isPresetActive(slot, 'MWF') }"
                   @click="applySlotPreset(slot, 'MWF')"
                 >
                   Lun, Mié, Vie
@@ -197,6 +306,7 @@ function handleSubmit() {
                 <button
                   type="button"
                   class="preset-chip"
+                  :class="{ active: isPresetActive(slot, 'TTH'), selected: isPresetActive(slot, 'TTH') }"
                   @click="applySlotPreset(slot, 'TTH')"
                 >
                   Mar, Jue
@@ -204,6 +314,7 @@ function handleSubmit() {
                 <button
                   type="button"
                   class="preset-chip"
+                  :class="{ active: isPresetActive(slot, 'WEEKDAYS'), selected: isPresetActive(slot, 'WEEKDAYS') }"
                   @click="applySlotPreset(slot, 'WEEKDAYS')"
                 >
                   Lun a Vie
@@ -211,32 +322,40 @@ function handleSubmit() {
                 <button
                   type="button"
                   class="preset-chip"
-                  @click="applySlotPreset(slot, 'SAT')"
+                  :class="{ active: isPresetActive(slot, 'WEEKEND'), selected: isPresetActive(slot, 'WEEKEND') }"
+                  @click="applySlotPreset(slot, 'WEEKEND')"
                 >
-                  Sábados
+                  Sáb y Dom
                 </button>
                 <button
                   type="button"
                   class="preset-chip"
-                  @click="applySlotPreset(slot, 'WEEKEND')"
+                  :class="{ active: isPresetActive(slot, 'SAT'), selected: isPresetActive(slot, 'SAT') }"
+                  @click="applySlotPreset(slot, 'SAT')"
                 >
-                  Fin de Semana
+                  Sábados
                 </button>
               </div>
 
               <!-- Day selector pills -->
               <div class="slot-days-selector">
-                <label>Días de este bloque:</label>
+                <label>Días de este bloque (haz clic para marcar/desmarcar):</label>
                 <div class="days-pills-row">
                   <button
                     v-for="d in weekDaysList"
                     :key="d.key"
                     type="button"
                     class="day-pill-btn"
-                    :class="{ selected: slot.dias && slot.dias.includes(d.key) }"
+                    :class="{
+                      active: slot.dias && slot.dias.includes(d.key),
+                      selected: slot.dias && slot.dias.includes(d.key)
+                    }"
+                    :title="slot.dias && slot.dias.includes(d.key) ? `Día ${d.label} seleccionado (haz clic para desmarcar)` : `Día ${d.label} (haz clic para marcar)`"
                     @click="toggleSlotDay(slot, d.key)"
                   >
-                    {{ d.label }}
+                    <span class="pill-day-label">{{ d.short || d.label.slice(0, 3) }}</span>
+                    <span class="pill-day-full">{{ d.label }}</span>
+                    <span v-if="slot.dias && slot.dias.includes(d.key)" class="pill-check-indicator"><Check :size="11" :stroke-width="3" /></span>
                   </button>
                 </div>
                 <span
@@ -273,6 +392,18 @@ function handleSubmit() {
                   >{{ errors[`slot_${idx}_fin`] }}</span>
                 </div>
               </div>
+
+              <!-- Conflict error indicator -->
+              <div
+                v-if="errors[`slot_${idx}_conflict`]"
+                class="field"
+                style="margin-top: 6px;"
+              >
+                <div style="background: #fef2f2; border: 1px solid #fca5a5; color: #b91c1c; padding: 8px 12px; border-radius: 6px; font-size: 12px; display: flex; align-items: flex-start; gap: 8px;">
+                  <AlertCircle :size="16" style="flex-shrink: 0; margin-top: 1px;" />
+                  <span>{{ errors[`slot_${idx}_conflict`] }}</span>
+                </div>
+              </div>
             </div>
 
             <!-- Add another slot button & summary -->
@@ -289,7 +420,7 @@ function handleSubmit() {
               <div class="batch-summary-info">
                 <Sparkles :size="16" />
                 <span>
-                  Se programarán <strong>{{ countTotalSessions(form.slots) }} sesión(es)</strong> en la base de datos en una sola operación.
+                  Se programarán <strong>{{ countTotalSessions(form.slots) }} sesión(es)</strong> en la base de datos para este taller.
                 </span>
               </div>
             </div>
@@ -300,7 +431,7 @@ function handleSubmit() {
           <button
             type="button"
             class="btn-cancel"
-            @click="emit('close')"
+            @click="handleCloseAttempt"
           >
             Cancelar
           </button>

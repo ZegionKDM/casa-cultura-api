@@ -20,34 +20,22 @@
   gap: 6px;
 }
 
-.role-pill {
+.supervisor-hero .role-pill,
+.title-with-pill .role-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   width: fit-content;
-  padding: 3px 10px;
-  background: #eef2ff;
-  border: 1px solid #c7d2fe;
-  color: #4338ca;
+  padding: 4px 12px;
+  background: var(--accent-soft-bg, #eef2ff);
+  border: 1px solid var(--accent-soft-border, #c7d2fe);
+  color: var(--accent-soft-text, #4051a3);
   border-radius: 20px;
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-}
-
-.pulse-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 6px #10b981;
-  animation: pulse 2s infinite;
-}
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.85); }
+  text-align: center;
 }
 
 .supervisor-hero h1 {
@@ -807,7 +795,7 @@
   min-width: 280px;
 }
 
-.search-icon {
+.search-box > .search-icon {
   position: absolute;
   left: 12px;
   color: #94a3b8;
@@ -839,7 +827,7 @@
   padding: 2px;
 }
 
-.filter-select {
+.header-tools > .filter-select {
   height: 38px;
   padding: 0 12px;
   border: 1px solid #cbd5e1;
@@ -1215,29 +1203,8 @@ tr:hover td {
 }
 
 /* =====================================================
-   MODALS
+   SUPERVISOR DIALOG HELPERS (Modal shell lives in admin-module.css)
    ===================================================== */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.55);
-  backdrop-filter: blur(4px);
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-
-.modal-card {
-  position: relative;
-  width: 100%;
-  max-width: 440px;
-  background: white;
-  border-radius: 18px;
-  padding: 28px;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.25);
-}
 
 .btn-modal-close {
   position: absolute;
@@ -1425,7 +1392,8 @@ tr:hover td {
     gap: 12px;
   }
 
-  .filter-select {
+  .header-tools > .filter-select,
+  .filter-select-wrapper {
     width: 100%;
   }
 
@@ -1547,4 +1515,159 @@ tr:hover td {
   height: 100%;
   object-fit: cover;
   border-radius: inherit;
+}
+
+/* =====================================================
+   DARK THEME OVERRIDES (Supervisor Dashboard)
+   ===================================================== */
+[data-theme="dark"] .supervisor-hero {
+  background: #111827 !important;
+  border-color: #1f2937 !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4) !important;
+}
+
+[data-theme="dark"] .supervisor-hero h1,
+[data-theme="dark"] .supervisor-hero h2,
+[data-theme="dark"] .hero-greeting {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .hero-date,
+[data-theme="dark"] .hero-divider {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .supervisor-hero .role-pill,
+[data-theme="dark"] .title-with-pill .role-pill {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  color: #818cf8 !important;
+}
+
+[data-theme="dark"] .btn-action.secondary {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  color: #e2e8f0 !important;
+}
+
+[data-theme="dark"] .btn-action.secondary:hover {
+  background: #334155 !important;
+  color: #ffffff !important;
+}
+
+[data-theme="dark"] .stat-card {
+  background: #111827 !important;
+  border-color: #1f2937 !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35) !important;
+}
+
+[data-theme="dark"] .stat-card:hover {
+  background: #162032 !important;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5) !important;
+}
+
+[data-theme="dark"] .stat-value {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .stat-label,
+[data-theme="dark"] .stat-subtitle {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .panel {
+  background: #111827 !important;
+  border-color: #1f2937 !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35) !important;
+}
+
+[data-theme="dark"] .panel-header h3,
+[data-theme="dark"] .header-text h3 {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .header-text p {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .header-deco-icon {
+  color: #818cf8 !important;
+}
+
+[data-theme="dark"] .link-button {
+  color: #818cf8 !important;
+}
+
+[data-theme="dark"] .link-button:hover {
+  background: #1e293b !important;
+}
+
+[data-theme="dark"] .quick-card {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+}
+
+[data-theme="dark"] .quick-card:hover {
+  background: #27354a !important;
+  border-color: #475569 !important;
+}
+
+[data-theme="dark"] .quick-card-info strong {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .quick-card-info span {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .quick-arrow {
+  color: #64748b !important;
+}
+
+[data-theme="dark"] .recent-students-list {
+  background: transparent !important;
+}
+
+[data-theme="dark"] .recent-student-row,
+[data-theme="dark"] .recent-student-item {
+  background: #1e293b !important;
+  border: 1px solid #334155 !important;
+}
+
+[data-theme="dark"] .recent-student-row:hover,
+[data-theme="dark"] .recent-student-item:hover {
+  background: #27354a !important;
+}
+
+[data-theme="dark"] .student-row-info strong,
+[data-theme="dark"] .student-info strong {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .student-row-info span,
+[data-theme="dark"] .student-meta-tags {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .photo-avatar-box {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+}
+
+[data-theme="dark"] .photo-title {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .photo-desc {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .btn-photo-remove {
+  background: #1e293b !important;
+  border-color: #7f1d1d !important;
+  color: #fca5a5 !important;
+}
+
+[data-theme="dark"] .btn-photo-remove:hover {
+  background: #450a0a !important;
 }

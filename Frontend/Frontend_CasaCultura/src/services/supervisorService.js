@@ -1,15 +1,8 @@
-import { apiRequest } from './apiService'
+import { apiRequest } from './apiService.js'
+import { getSuperAdminData } from './superAdminService.js'
 
 export function getSupervisorData() {
-  return Promise.all([
-    apiRequest('/api/v1/alumnos'),
-    apiRequest('/api/v1/grupos'),
-    apiRequest('/api/v1/inscripciones'),
-  ]).then(([alumnos, grupos, inscripciones]) => ({
-    alumnos,
-    grupos,
-    inscripciones,
-  }))
+  return getSuperAdminData()
 }
 
 export function createStudent(student) {
@@ -26,16 +19,29 @@ export function updateStudent(id, student) {
   })
 }
 
+export function deactivateStudent(id) {
+  return apiRequest(`/api/v1/alumnos/${id}`, {
+    method: 'DELETE',
+  })
+}
+
+export function generateStudentCredential(id) {
+  return apiRequest(`/api/v1/alumnos/${id}/credencial`, {
+    method: 'POST',
+  })
+}
+
+export function generateStudentUser(id, request) {
+  const body = typeof request === 'object' ? request : { password: request }
+  return apiRequest(`/api/v1/alumnos/${id}/usuario`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
 export function enrollStudent(alumnoId, grupoId) {
   return apiRequest('/api/v1/inscripciones', {
     method: 'POST',
     body: JSON.stringify({ alumnoId, grupoId }),
-  })
-}
-
-export function generateStudentUser(id, password) {
-  return apiRequest(`/api/v1/alumnos/${id}/usuario`, {
-    method: 'POST',
-    body: JSON.stringify({ password }),
   })
 }

@@ -74,6 +74,50 @@ public class FileStorageServiceImpl implements FileStorageService {
     }
 
     @Override
+    public String guardarPlantilla(MultipartFile archivo, String tipo, long maxBytes) {
+        if (archivo == null || archivo.isEmpty()) {
+            throw new IllegalArgumentException("No se ha proporcionado ningún archivo de diseño para subir.");
+        }
+
+        long limit = maxBytes > 0 ? maxBytes : MAX_FILE_SIZE_BYTES;
+        if (archivo.getSize() > limit) {
+            long limitMb = Math.max(1, limit / (1024 * 1024));
+            throw new IllegalArgumentException("El archivo de diseño supera el tamaño máximo permitido de " + limitMb + " MB.");
+        }
+
+        String contentType = archivo.getContentType();
+        if (contentType == null || !ALLOWED_CONTENT_TYPES.contains(contentType.toLowerCase())) {
+            throw new IllegalArgumentException("Formato no válido. Solo se admiten imágenes en formato PNG, JPG o WEBP.");
+        }
+
+        String safeTipo = tipo != null ? tipo.toLowerCase().replaceAll("[^a-z0-9_-]", "") : "general";
+        if (safeTipo.isBlank()) {
+            safeTipo = "general";
+        }
+
+        String extension = determineExtension(contentType, archivo.getOriginalFilename());
+        String fileName = "plantilla_" + safeTipo + "_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8) + extension;
+
+        try {
+            Path targetFolder = Paths.get(uploadDir, "plantillas", safeTipo).toAbsolutePath().normalize();
+            Files.createDirectories(targetFolder);
+
+            Path targetPath = targetFolder.resolve(fileName).normalize();
+            if (!targetPath.startsWith(targetFolder)) {
+                throw new IllegalArgumentException("Ruta de archivo no permitida.");
+            }
+
+            Files.copy(archivo.getInputStream(), targetPath, StandardCopyOption.REPLACE_EXISTING);
+            log.info("Plantilla almacenada con éxito en: {}", targetPath);
+
+            return "/uploads/plantillas/" + safeTipo + "/" + fileName;
+        } catch (IOException e) {
+            log.error("Error al guardar plantilla en disco: {}", e.getMessage(), e);
+            throw new IllegalStateException("No fue posible guardar el diseño personalizado en el servidor. Intenta de nuevo.");
+        }
+    }
+
+    @Override
     public void eliminarArchivo(String rutaRelativa) {
         if (rutaRelativa == null || !rutaRelativa.startsWith("/uploads/")) {
             return;

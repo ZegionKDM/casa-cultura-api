@@ -6,10 +6,12 @@ import {
   Search,
   Calendar,
   BookOpen,
+  ChevronDown,
   Layers,
   List
 } from 'lucide-vue-next'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
+import { confirmAction } from '../../../composables/useConfirmDialog.js'
 import HorarioStatsBanner from '../components/HorarioStatsBanner.vue'
 import HorarioCalendarView from '../components/HorarioCalendarView.vue'
 import HorarioGroupsView from '../components/HorarioGroupsView.vue'
@@ -278,7 +280,14 @@ function openScheduleModalForGroup(groupId) {
 }
 
 async function handleDeleteSchedule(scheduleId, desc = '') {
-  if (!confirm(`¿Estás seguro de eliminar este horario ${desc ? `"${desc}"` : ''}?`)) {
+  const confirmed = await confirmAction({
+    title: 'Eliminar Horario',
+    message: `¿Estás seguro de eliminar este horario ${desc ? `"${desc}"` : ''}?`,
+    confirmText: 'Eliminar horario',
+    cancelText: 'Cancelar',
+    variant: 'danger'
+  })
+  if (!confirmed) {
     return
   }
   isSaving.value = true
@@ -323,7 +332,7 @@ async function handleSaveSchedule({ grupoId, slots }) {
     <div class="page-title">
       <div class="title-with-icon">
         <div class="title-icon">
-          <CalendarDays :size="28" />
+          <CalendarDays :size="24" :stroke-width="2" />
         </div>
         <div>
           <h1>Horarios</h1>
@@ -357,24 +366,34 @@ async function handleSaveSchedule({ grupoId, slots }) {
 
         <!-- Day Filter dropdown -->
         <div class="filter-select-wrapper">
-          <Calendar :size="16" class="select-icon" />
-          <select v-model="scheduleDayFilter" class="filter-select">
+          <Calendar :size="16" class="select-icon" aria-hidden="true" />
+          <select
+            v-model="scheduleDayFilter"
+            class="filter-select"
+            aria-label="Filtrar por día"
+          >
             <option value="ALL">Todos los Días</option>
             <option v-for="wd in weekDays" :key="wd.key" :value="wd.key">
               {{ wd.name }}
             </option>
           </select>
+          <ChevronDown :size="15" class="select-chevron" aria-hidden="true" />
         </div>
 
         <!-- Workshop Filter dropdown -->
         <div class="filter-select-wrapper">
-          <BookOpen :size="16" class="select-icon" />
-          <select v-model="scheduleCourseFilter" class="filter-select">
+          <BookOpen :size="16" class="select-icon" aria-hidden="true" />
+          <select
+            v-model="scheduleCourseFilter"
+            class="filter-select"
+            aria-label="Filtrar por taller"
+          >
             <option value="ALL">Todos los Talleres</option>
             <option v-for="c in data.cursos" :key="c.id" :value="c.id">
               {{ c.nombre }}
             </option>
           </select>
+          <ChevronDown :size="15" class="select-chevron" aria-hidden="true" />
         </div>
       </div>
 
@@ -451,6 +470,9 @@ async function handleSaveSchedule({ grupoId, slots }) {
       :show="showModal"
       :is-saving="isSaving"
       :grupos="data.grupos || []"
+      :docentes="data.docentes || []"
+      :asignaciones-docentes="data.asignacionesDocentes || []"
+      :horarios="data.horarios || []"
       :default-group-id="defaultModalGroupId"
       :default-day="defaultModalDay"
       @close="showModal = false"

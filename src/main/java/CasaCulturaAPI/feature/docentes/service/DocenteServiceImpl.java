@@ -1,12 +1,14 @@
 package CasaCulturaAPI.feature.docentes.service;
 
+import CasaCulturaAPI.feature.auth.repository.UsuarioRepository;
 import CasaCulturaAPI.feature.docentes.dto.request.DocenteRequest;
 import CasaCulturaAPI.feature.docentes.dto.response.DocenteResponse;
+import CasaCulturaAPI.feature.docentes.repository.AsignacionDocenteRepository;
+import CasaCulturaAPI.feature.docentes.repository.DocenteRepository;
 import CasaCulturaAPI.shared.entity.*;
 import CasaCulturaAPI.exception.ResourceNotFoundException;
-import CasaCulturaAPI.feature.docentes.repository.DocenteRepository;
 import CasaCulturaAPI.shared.repository.PersonaRepository;
-import CasaCulturaAPI.feature.docentes.service.DocenteService;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,20 +20,59 @@ import java.util.List;
 public class DocenteServiceImpl implements DocenteService {
     private final DocenteRepository docenteRepository;
     private final PersonaRepository personaRepository;
+    private final AsignacionDocenteRepository asignacionDocenteRepository;
+    private final UsuarioRepository usuarioRepository;
+
+    @PostConstruct
+    @Transactional
+    public void inicializarCodigosDocentesExistentes() {
+        List<Docente> docentes = docenteRepository.findAll();
+        for (Docente d : docentes) {
+            if (d.getCodigo() == null || d.getCodigo().isBlank()) {
+                String candidate = generarCodigoDocenteUnico();
+                d.setCodigo(candidate);
+                docenteRepository.save(d);
+            }
+        }
+    }
 
     @Override @Transactional
     public DocenteResponse crear(DocenteRequest request) {
-        Persona persona = personaRepository.save(Persona.builder().nombre(request.getNombre())
-                .apellidoPaterno(request.getApellidoPaterno()).apellidoMaterno(request.getApellidoMaterno())
-                .telefono(request.getTelefono()).direccion(request.getDireccion()).correo(request.getCorreo())
-                .fotoUrl(request.getFotoUrl()).build());
-        return toResponse(docenteRepository.save(Docente.builder().persona(persona)
-                .especialidad(request.getEspecialidad()).build()));
+        // La identificación se genera SIEMPRE de forma automática
+        // reutilizando el primer identificador numérico libre (ej. DOC-001, DOC-002, etc.)
+        String codigo = generarCodigoDocenteUnico();
+
+        Persona persona = personaRepository.save(Persona.builder()
+                .nombre(request.getNombre())
+                .apellidoPaterno(request.getApellidoPaterno())
+                .apellidoMaterno(request.getApellidoMaterno())
+                .telefono(request.getTelefono())
+                .direccion(request.getDireccion())
+                .correo(request.getCorreo())
+                .fotoUrl(request.getFotoUrl())
+                .build());
+
+        return toResponse(docenteRepository.save(Docente.builder()
+                .persona(persona)
+                .codigo(codigo)
+                .especialidad(request.getEspecialidad())
+                .build()));
     }
+
     @Override @Transactional(readOnly = true)
-    public List<DocenteResponse> listar() { return docenteRepository.findAll().stream().map(this::toResponse).toList(); }
+    public List<DocenteResponse> listar() {
+        return docenteRepository.findAll().stream().map(this::toResponse).toList();
+    }
+
     @Override @Transactional(readOnly = true)
-    public DocenteResponse obtener(Long id) { return toResponse(find(id)); }
+    public DocenteResponse obtener(Long id) {
+        return toResponse(find(id));
+    }
+
+    @Override @Transactional(readOnly = true)
+    public String calcularSiguienteCodigo() {
+        return generarCodigoDocenteUnico();
+    }
 
     @Override @Transactional
     public DocenteResponse actualizar(Long id, DocenteRequest request) {
@@ -46,23 +87,85 @@ public class DocenteServiceImpl implements DocenteService {
         if (request.getFotoUrl() != null) {
             persona.setFotoUrl(request.getFotoUrl());
         }
+
+        // La identificación es inmutable: no se puede modificar una vez creada
+        if (docente.getCodigo() == null || docente.getCodigo().isBlank()) {
+            docente.setCodigo(generarCodigoDocenteUnico());
+        }
+
         docente.setEspecialidad(request.getEspecialidad());
         personaRepository.save(persona);
         return toResponse(docenteRepository.save(docente));
     }
 
     @Override @Transactional
-    public void desactivar(Long id) { Docente docente = find(id); docente.setEstado(EstadoRegistro.INACTIVO); docenteRepository.save(docente); }
+    public void desactivar(Long id) {
+        Docente docente = find(id);
+        docente.setEstado(EstadoRegistro.INACTIVO);
+        docenteRepository.save(docente);
+    }
+
+    @Override @Transactional
+    public void activar(Long id) {
+        Docente docente = find(id);
+        docente.setEstado(EstadoRegistro.ACTIVO);
+        docenteRepository.save(docente);
+    }
+
+    @Override @Transactional
+    public void eliminar(Long id) {
+        Docente docente = find(id);
+        Persona persona = docente.getPersona();
+
+        // 1. Eliminar asignaciones a grupos asociadas a este docente
+        List<AsignacionDocente> asignaciones = asignacionDocenteRepository.findByDocenteOrderByFechaInicioDesc(docente);
+        if (asignaciones != null && !asignaciones.isEmpty()) {
+            asignacionDocenteRepository.deleteAll(asignaciones);
+        }
+
+        // 2. Eliminar cuenta de usuario asociada a su persona si existe
+        if (persona != null) {
+            usuarioRepository.findByPersonaId(persona.getId()).ifPresent(usuarioRepository::delete);
+        }
+
+        // 3. Eliminar físicamente al docente: esto libera de inmediato su código (ej. DOC-002)
+        // para que pueda ser reasignado a un nuevo docente
+        docenteRepository.delete(docente);
+
+        // 4. Eliminar la persona correspondiente
+        if (persona != null) {
+            personaRepository.delete(persona);
+        }
+    }
+
+    /**
+     * Busca secuencialmente desde 1 hacia arriba el PRIMER código libre (DOC-001, DOC-002, etc.).
+     * Si un docente intermedio fue eliminado, su identificador queda libre y se reutiliza de inmediato.
+     */
+    private String generarCodigoDocenteUnico() {
+        int num = 1;
+        while (true) {
+            String candidate = String.format("DOC-%03d", num);
+            if (!docenteRepository.existsByCodigoIgnoreCase(candidate)) {
+                return candidate;
+            }
+            num++;
+        }
+    }
 
     private Docente find(Long id) {
         return docenteRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Docente no encontrado."));
     }
+
     private DocenteResponse toResponse(Docente x) {
         Persona p = x.getPersona();
-        return DocenteResponse.builder().id(x.getId()).personaId(p.getId()).nombre(p.getNombre())
-                .apellidoPaterno(p.getApellidoPaterno()).apellidoMaterno(p.getApellidoMaterno())
-                .telefono(p.getTelefono()).direccion(p.getDireccion()).correo(p.getCorreo())
-                .fotoUrl(p.getFotoUrl())
+        String codigo = x.getCodigo() != null && !x.getCodigo().isBlank() ? x.getCodigo() : String.format("DOC-%03d", x.getId());
+        return DocenteResponse.builder().id(x.getId()).personaId(p != null ? p.getId() : null)
+                .codigo(codigo)
+                .nombre(p != null ? p.getNombre() : "")
+                .apellidoPaterno(p != null ? p.getApellidoPaterno() : "").apellidoMaterno(p != null ? p.getApellidoMaterno() : "")
+                .telefono(p != null ? p.getTelefono() : "").direccion(p != null ? p.getDireccion() : "").correo(p != null ? p.getCorreo() : "")
+                .fotoUrl(p != null ? p.getFotoUrl() : null)
                 .especialidad(x.getEspecialidad()).estado(x.getEstado()).build();
     }
 }

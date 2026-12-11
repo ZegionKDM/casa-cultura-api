@@ -1,33 +1,30 @@
 package CasaCulturaAPI.exception;
 
+import CasaCulturaAPI.feature.ai.exception.LlmUnavailableException;
 import CasaCulturaAPI.shared.dto.ApiResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.bind.MethodArgumentNotValidException;
-import org.springframework.security.access.AccessDeniedException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ApiResponse<?>> resourceNotFound(ResourceNotFoundException ex){
-
         ApiResponse<?> response =
                 new ApiResponse<>(false, ex.getMessage(), null);
-
         return new ResponseEntity<>(response,HttpStatus.NOT_FOUND);
-
     }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiResponse<?>> illegalArgument(IllegalArgumentException ex){
-
         ApiResponse<?> response =
                 new ApiResponse<>(false, ex.getMessage(), null);
-
         return ResponseEntity.badRequest().body(response);
-
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -37,6 +34,12 @@ public class GlobalExceptionHandler {
                 .findFirst()
                 .orElse("La solicitud contiene datos inválidos.");
         return ResponseEntity.badRequest().body(new ApiResponse<>(false, message, null));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResponse<?>> unreadablePayload(HttpMessageNotReadableException ex) {
+        return ResponseEntity.badRequest()
+                .body(new ApiResponse<>(false, "El formato o alguno de los valores enviados en la solicitud no es válido.", null));
     }
 
     @ExceptionHandler(AccessDeniedException.class)
@@ -64,6 +67,18 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiResponse<?>> maxUploadSize(org.springframework.web.multipart.MaxUploadSizeExceededException ex) {
         return ResponseEntity.badRequest()
-                .body(new ApiResponse<>(false, "La imagen seleccionada supera el tamaño máximo permitido (5 MB).", null));
+                .body(new ApiResponse<>(false, "La imagen seleccionada supera el tamaño máximo permitido.", null));
+    }
+
+    @ExceptionHandler(LlmUnavailableException.class)
+    public ResponseEntity<ApiResponse<?>> llmUnavailable(LlmUnavailableException ex) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(new ApiResponse<>(false, ex.getMessage(), null));
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiResponse<?>> generalException(Exception ex) {
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(new ApiResponse<>(false, "Error interno del servidor: " + ex.getMessage(), null));
     }
 }

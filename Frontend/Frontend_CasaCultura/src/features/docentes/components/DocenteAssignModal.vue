@@ -72,7 +72,7 @@ function handleSubmit() {
   <div
     v-if="show"
     class="modal-backdrop"
-    @click.self="emit('close')"
+    @mousedown="onBackdropMouseDown" @mouseup="onBackdropMouseUp"
   >
     <div class="modal-card">
       <div class="modal-header">

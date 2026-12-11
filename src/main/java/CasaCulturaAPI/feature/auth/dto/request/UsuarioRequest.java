@@ -3,6 +3,8 @@ package CasaCulturaAPI.feature.auth.dto.request;
 import jakarta.validation.constraints.*;
 import lombok.Data;
 
+import java.time.LocalDate;
+
 @Data
 public class UsuarioRequest {
     private Long personaId;
@@ -15,6 +17,14 @@ public class UsuarioRequest {
 
     @Size(max = 80)
     private String apellidoMaterno;
+
+    private LocalDate fechaNacimiento;
+
+    @Size(max = 255)
+    private String direccion;
+
+    @Size(max = 30)
+    private String matricula;
 
     @Email
     @Size(max = 160)

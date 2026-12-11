@@ -1,11 +1,14 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import DashboardLayout from '../../../components/DashboardLayout.vue'
+import UserConfigSettings from '../../../components/common/UserConfigSettings.vue'
 import { clearStoredSession } from '../../../services/apiService'
 import { getStudentDashboard } from '../../../services/studentService'
 import { useRouter } from 'vue-router'
+import QRCode from 'qrcode'
 import {
   LayoutDashboard,
+  Settings,
   BookOpen,
   Calendar,
   CalendarCheck2,
@@ -17,10 +20,10 @@ import {
   XCircle,
   Sparkles,
   ArrowRight,
-  Printer,
   ChevronRight,
   ShieldCheck,
   UserCheck,
+  User,
   Award
 } from 'lucide-vue-next'
 
@@ -37,6 +40,7 @@ const navItems = [
   { id: 'asistencias', label: 'Asistencias', icon: CalendarCheck2 },
   { id: 'pagos', label: 'Mis Pagos', icon: CreditCard },
   { id: 'credencial', label: 'Mi Credencial', icon: QrCode },
+  { id: 'configuracion', label: 'Configuración', icon: Settings },
 ]
 
 onMounted(async () => {
@@ -127,9 +131,41 @@ function formatCurrency(amount) {
   }).format(amount || 0)
 }
 
-function printCredential() {
-  window.print()
+
+// Credencial y QR Dinámico Oficial
+const qrDataUrl = ref('')
+
+function calculateDefaultVigencia() {
+  const now = new Date()
+  const year = now.getFullYear()
+  const isA = now.getMonth() < 6
+  return `Ciclo ${year}-${isA ? 'A' : 'B'}`
 }
+
+const selectedVigencia = ref(calculateDefaultVigencia())
+
+watch(
+  () => student.value,
+  async (newStudent) => {
+    if (newStudent) {
+      const payload = newStudent.qrCredential || newStudent.matricula || `ALU-${newStudent.id || '2026'}`
+      try {
+        qrDataUrl.value = await QRCode.toDataURL(payload, {
+          width: 140,
+          margin: 1,
+          color: {
+            dark: '#0f172a',
+            light: '#ffffff'
+          }
+        })
+      } catch (err) {
+        console.error('Error generando QR para credencial de alumno:', err)
+        qrDataUrl.value = ''
+      }
+    }
+  },
+  { immediate: true, deep: true }
+)
 
 // Current date formatted
 const currentDateFormatted = computed(() => {
@@ -193,7 +229,6 @@ const currentDateFormatted = computed(() => {
                 <strong>Matrícula:</strong> {{ studentMatricula }}
               </span>
               <span class="meta-tag">
-                <span class="status-dot"></span>
                 Estudiante Activo
               </span>
               <span class="meta-tag date-tag">
@@ -446,10 +481,15 @@ const currentDateFormatted = computed(() => {
            2. MIS CURSOS
            ============================================================ -->
       <section v-else-if="activeView === 'cursos'" class="panel full-width-panel">
-        <div class="panel-header">
-          <div>
-            <h2>Cursos y Talleres Inscritos</h2>
-            <p>Lista oficial de actividades culturales en las que te encuentras registrado</p>
+        <div class="page-title">
+          <div class="title-with-icon">
+            <div class="title-icon">
+              <BookOpen :size="24" :stroke-width="2" />
+            </div>
+            <div>
+              <h1>Cursos y Talleres Inscritos</h1>
+              <p>Lista oficial de actividades culturales en las que te encuentras registrado</p>
+            </div>
           </div>
           <span class="badge-count">{{ dashboard.inscripciones.length }} Inscritos</span>
         </div>
@@ -497,10 +537,15 @@ const currentDateFormatted = computed(() => {
            3. MIS HORARIOS
            ============================================================ -->
       <section v-else-if="activeView === 'horarios'" class="panel full-width-panel">
-        <div class="panel-header">
-          <div>
-            <h2>Horarios y Días de Clase</h2>
-            <p>Consulta la agenda semanal de tus talleres artísticos y culturales</p>
+        <div class="page-title">
+          <div class="title-with-icon">
+            <div class="title-icon">
+              <Calendar :size="24" :stroke-width="2" />
+            </div>
+            <div>
+              <h1>Horarios y Días de Clase</h1>
+              <p>Consulta la agenda semanal de tus talleres artísticos y culturales</p>
+            </div>
           </div>
           <span class="badge-count">{{ dashboard.horarios.length }} Sesiones</span>
         </div>
@@ -539,10 +584,15 @@ const currentDateFormatted = computed(() => {
            4. ASISTENCIAS
            ============================================================ -->
       <section v-else-if="activeView === 'asistencias'" class="panel full-width-panel">
-        <div class="panel-header">
-          <div>
-            <h2>Historial de Asistencias</h2>
-            <p>Control de cumplimiento en tus clases y talleres culturales</p>
+        <div class="page-title">
+          <div class="title-with-icon">
+            <div class="title-icon">
+              <CalendarCheck2 :size="24" :stroke-width="2" />
+            </div>
+            <div>
+              <h1>Historial de Asistencias</h1>
+              <p>Control de cumplimiento en tus clases y talleres culturales</p>
+            </div>
           </div>
         </div>
 
@@ -623,10 +673,15 @@ const currentDateFormatted = computed(() => {
            5. MIS PAGOS
            ============================================================ -->
       <section v-else-if="activeView === 'pagos'" class="panel full-width-panel">
-        <div class="panel-header">
-          <div>
-            <h2>Historial de Pagos y Colegiaturas</h2>
-            <p>Control financiero de inscripciones y mensualidades</p>
+        <div class="page-title">
+          <div class="title-with-icon">
+            <div class="title-icon">
+              <CreditCard :size="24" :stroke-width="2" />
+            </div>
+            <div>
+              <h1>Historial de Pagos y Colegiaturas</h1>
+              <p>Control financiero de inscripciones y mensualidades</p>
+            </div>
           </div>
         </div>
 
@@ -696,106 +751,108 @@ const currentDateFormatted = computed(() => {
       <!-- ============================================================
            6. MI CREDENCIAL DIGITAL (OFICIAL)
            ============================================================ -->
-      <section v-else class="credential-view-container">
-        <div class="credential-action-header">
-          <div>
-            <h2>Credencial Digital Estudiantil</h2>
-            <p>Identificación oficial para el acceso y uso de las instalaciones de la Casa de la Cultura</p>
+      <section v-else-if="activeView === 'credencial'" class="credential-view-container">
+        <div class="page-title credential-action-header">
+          <div class="title-with-icon">
+            <div class="title-icon">
+              <QrCode :size="24" :stroke-width="2" />
+            </div>
+            <div>
+              <h1>Credencial Digital Estudiantil</h1>
+              <p>Identificación oficial para el acceso y uso de las instalaciones de la Casa de la Cultura</p>
+            </div>
           </div>
-          <button
-            type="button"
-            class="print-btn"
-            @click="printCredential"
-          >
-            <Printer :size="16" />
-            <span>Imprimir Credencial</span>
-          </button>
+          <div class="digital-viewer-badge">
+            <QrCode :size="16" />
+            <span>Visor Digital Oficial</span>
+          </div>
         </div>
 
-        <!-- Credential Card Container -->
-        <div class="official-credential-card">
-          <!-- Institutional Header with Logo -->
-          <div class="card-header">
-            <div class="header-logo-container">
+        <!-- Selector interactivo de Vigencia -->
+        <div class="vigencia-selector-bar">
+          <label for="student-vigencia-select">
+            <Calendar :size="14" />
+            <span>Periodo de Vigencia Oficial:</span>
+          </label>
+          <select id="student-vigencia-select" v-model="selectedVigencia" class="vigencia-select">
+            <option value="Ciclo 2026-A">Ciclo 2026-A (Primer Semestre)</option>
+            <option value="Ciclo 2026-B">Ciclo 2026-B (Segundo Semestre)</option>
+            <option value="Ciclo 2027-A">Ciclo 2027-A</option>
+            <option value="Ciclo 2027-B">Ciclo 2027-B</option>
+          </select>
+        </div>
+
+        <!-- Credencial Estudiantil Oficial con Código QR Dinámico -->
+        <div class="credential-preview printable-card">
+          <div class="cred-header">
+            <h4>CASA DE LA CULTURA DE TLAXIACO</h4>
+            <span>Credencial Digital Estudiantil</span>
+          </div>
+
+          <div class="cred-body">
+            <!-- Fotografía oficial o placeholder -->
+            <div class="cred-photo-box">
               <img
-                src="../../../assets/casacul.png"
-                alt="Casa de la Cultura Tlaxiaco"
-                class="cred-logo-img"
+                v-if="student.fotoUrl"
+                :src="student.fotoUrl"
+                alt="Fotografía oficial"
+                class="cred-photo-img"
               />
-            </div>
-            <div class="header-titles">
-              <h3>CASA DE LA CULTURA DE TLAXIACO</h3>
-              <p>HEROICA CIUDAD DE TLAXIACO, OAXACA</p>
-              <span class="cred-cycle">CREDENCIAL OFICIAL &bull; CICLO 2026</span>
-            </div>
-          </div>
-
-          <!-- Credential Body -->
-          <div class="card-body">
-            <!-- Left: Avatar / Student Photo -->
-            <div class="student-photo-col">
-              <div class="photo-frame">
-                <img
-                  v-if="student.fotoUrl"
-                  :src="student.fotoUrl"
-                  alt="Fotografía oficial"
-                  class="student-photo-img"
-                />
-                <span v-else class="student-initials">
-                  {{ student.nombre ? student.nombre.charAt(0) : 'A' }}
-                </span>
-              </div>
-              <span class="badge-status-active">
-                <span class="dot"></span> ALUMNO ACTIVO
-              </span>
-            </div>
-
-            <!-- Center: Student Details -->
-            <div class="student-info-col">
-              <div class="info-group">
-                <span class="label">NOMBRE DEL ESTUDIANTE</span>
-                <strong class="student-fullname">{{ studentFullName }}</strong>
-              </div>
-
-              <div class="info-grid-2">
-                <div class="info-group">
-                  <span class="label">MATRÍCULA OFICIAL</span>
-                  <span class="value-highlight">{{ studentMatricula }}</span>
-                </div>
-                <div class="info-group">
-                  <span class="label">CORREO ELECTRÓNICO</span>
-                  <span class="value-text">{{ student.correo || 'Registrado en sistema' }}</span>
-                </div>
-                <div class="info-group">
-                  <span class="label">TELÉFONO</span>
-                  <span class="value-text">{{ student.telefono || 'Sin registrar' }}</span>
-                </div>
-                <div class="info-group">
-                  <span class="label">VIGENCIA</span>
-                  <span class="value-text">Enero - Diciembre 2026</span>
-                </div>
+              <div v-else class="cred-photo-placeholder">
+                <User :size="36" />
               </div>
             </div>
 
-            <!-- Right: QR Code for Verification -->
-            <div class="student-qr-col">
+            <!-- Código QR generado en tiempo real con alta resolución -->
+            <div class="cred-qr">
               <div class="qr-box">
-                <QrCode :size="120" />
+                <img
+                  v-if="qrDataUrl"
+                  :src="qrDataUrl"
+                  alt="Código QR Único"
+                  class="qr-code-img"
+                />
+                <QrCode v-else :size="110" />
               </div>
-              <small class="qr-label">Validación QR Oficial</small>
-              <span class="barcode-fake">{{ studentMatricula }}</span>
+              <small>{{ studentMatricula }}</small>
             </div>
-          </div>
 
-          <!-- Bottom Security Strip -->
-          <div class="card-footer-strip">
-            <span>Dirección de Educación y Cultura &bull; Heroica Ciudad de Tlaxiaco</span>
-            <span>Documento Oficial No Transferible</span>
+            <!-- Datos del estudiante -->
+            <div class="cred-info">
+              <strong class="student-name-title">{{ studentFullName }}</strong>
+              <p><strong>Matrícula:</strong> {{ studentMatricula }}</p>
+              <p><strong>Vigencia:</strong> {{ selectedVigencia }}</p>
+              <p v-if="student.correo"><strong>Correo:</strong> {{ student.correo }}</p>
+              <span class="cred-badge">ESTUDIANTE ACTIVO</span>
+            </div>
           </div>
         </div>
+
+        <!-- Ficha de información y normatividad -->
+        <div class="credential-info-card">
+          <div class="info-card-header">
+            <ShieldCheck :size="18" class="info-icon" />
+            <strong>Uso y Normas de la Credencial Oficial</strong>
+          </div>
+          <ul class="info-rules-list">
+            <li>Presenta este código QR en el acceso principal para registrar tu asistencia automática mediante los lectores institucionales.</li>
+            <li>Esta credencial es personal, intransferible y requerida para préstamos de material, instrumentos musicales y acervo bibliográfico.</li>
+            <li>En caso de extravío o actualización de tus datos personales o fotografía, acude a la Dirección de la Casa de la Cultura de Tlaxiaco.</li>
+          </ul>
+                </div>
+      </section>
+
+      <!-- ============================================================
+           7. MI CONFIGURACIÓN PERSONAL (SEGURIDAD Y TEMAS)
+           ============================================================ -->
+      <section v-else-if="activeView === 'configuracion'" class="student-config-tab-view">
+        <UserConfigSettings
+          role-title="Configuración de Estudiante"
+          role-subtitle="Personaliza tu tema visual preferido y administra la contraseña de tu cuenta"
+        />
       </section>
     </template>
   </DashboardLayout>
 </template>
 
-<style scoped src="../../../assets/styles/student.css"></style>
+<style src="../../../assets/styles/student.css"></style>

@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import DashboardLayout from '../../../components/DashboardLayout.vue'
+import UserConfigSettings from '../../../components/common/UserConfigSettings.vue'
 import {
   getTeacherDashboard,
   getTeacherProfile,
@@ -16,6 +17,7 @@ import {
 } from '../../../services/docenteService'
 import {
   LayoutDashboard,
+  Settings,
   BookOpen,
   Users,
   CheckCircle2,
@@ -76,7 +78,8 @@ const navItems = [
   { id: 'alumnos', label: 'Directorio de Alumnos', icon: Users },
   { id: 'asistencias', label: 'Control de Asistencias', icon: CheckCircle2 },
   { id: 'horarios', label: 'Horarios Semanales', icon: Calendar },
-  { id: 'perfil', label: 'Mi Perfil', icon: User }
+  { id: 'perfil', label: 'Mi Perfil', icon: User },
+  { id: 'configuracion', label: 'Configuración', icon: Settings },
 ]
 
 // Formatted Date in Spanish
@@ -102,6 +105,7 @@ const teacherDisplayName = computed(() => {
 
 const teacherUsername = computed(() => currentUser.nombreUsuario || 'Docente')
 const teacherSpecialty = computed(() => teacherData.docente?.especialidad || 'Instructor Titular')
+const teacherProfile = computed(() => teacherData.docente || {})
 
 // ==========================================
 // LOAD DATA
@@ -449,13 +453,14 @@ onMounted(() => {
     <div v-else class="portal-container">
 
       <!-- ======================================================= -->
-      <!-- 1. HERO INSTITUCIONAL BLANCO / ACCENT (Estilo Supervisor) -->
+      <!-- TAB 1: MI DASHBOARD (RESUMEN)                          -->
       <!-- ======================================================= -->
-      <section class="teacher-hero-card">
+      <div v-if="activeTab === 'resumen'" class="tab-content">
+        <section class="teacher-hero-card">
         <div class="hero-left">
           <div class="hero-badge-row">
             <span class="role-pill">
-              <span class="pulse-dot"></span> Instructor Titular
+              Instructor Titular
             </span>
             <span class="specialty-pill">
               <Award class="chip-icon" /> {{ teacherSpecialty }}
@@ -474,6 +479,15 @@ onMounted(() => {
         </div>
 
         <div class="hero-actions">
+          <button
+            type="button"
+            class="btn-action secondary"
+            @click="router.push('/asistencia/escaner-qr')"
+            title="Escanear Asistencia mediante Código QR"
+          >
+            <QrCode class="btn-icon" />
+            <span>Escanear Asistencia QR</span>
+          </button>
           <button
             type="button"
             class="btn-action primary"
@@ -534,10 +548,6 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- ======================================================= -->
-      <!-- TAB 1: MI DASHBOARD (RESUMEN)                          -->
-      <!-- ======================================================= -->
-      <div v-if="activeTab === 'resumen'" class="tab-content">
         <!-- SESIONES DE HOY PANEL -->
         <div class="panel">
           <div class="panel-header">
@@ -706,10 +716,15 @@ onMounted(() => {
       <!-- TAB 2: MIS TALLERES Y GRUPOS (DETALLADO)               -->
       <!-- ======================================================= -->
       <div v-if="activeTab === 'grupos'" class="tab-content">
-        <div class="section-title-bar">
-          <div>
-            <h2>Mis Talleres y Grupos Asignados</h2>
-            <p>Consulta la programación, cupos y horarios de los cursos bajo tu instrucción</p>
+        <div class="page-title section-title-bar">
+          <div class="title-with-icon">
+            <div class="title-icon">
+              <BookOpen :size="24" :stroke-width="2" />
+            </div>
+            <div>
+              <h1>Mis Talleres y Grupos Asignados</h1>
+              <p>Consulta la programación, cupos y horarios de los cursos bajo tu instrucción</p>
+            </div>
           </div>
         </div>
 
@@ -789,10 +804,15 @@ onMounted(() => {
       <!-- TAB 3: DIRECTORIO DE ALUMNOS                           -->
       <!-- ======================================================= -->
       <div v-if="activeTab === 'alumnos'" class="tab-content">
-        <div class="section-title-bar">
-          <div>
-            <h2>Directorio de Alumnos</h2>
-            <p>Padrón de estudiantes inscritos en tus grupos con seguimiento de asistencia</p>
+        <div class="page-title section-title-bar">
+          <div class="title-with-icon">
+            <div class="title-icon">
+              <Users :size="24" :stroke-width="2" />
+            </div>
+            <div>
+              <h1>Directorio de Alumnos</h1>
+              <p>Padrón de estudiantes inscritos en tus grupos con seguimiento de asistencia</p>
+            </div>
           </div>
           <span class="badge-pill-count" v-if="filteredStudents.length">
             {{ filteredStudents.length }} alumno(s)
@@ -928,10 +948,15 @@ onMounted(() => {
       <!-- TAB 4: CONTROL DE ASISTENCIAS                          -->
       <!-- ======================================================= -->
       <div v-if="activeTab === 'asistencias'" class="tab-content">
-        <div class="section-title-bar">
-          <div>
-            <h2>Control de Asistencias y Pase de Lista</h2>
-            <p>Registra asistencias en lote, escanea credenciales QR o consulta el historial del taller</p>
+        <div class="page-title section-title-bar">
+          <div class="title-with-icon">
+            <div class="title-icon">
+              <CheckCircle2 :size="24" :stroke-width="2" />
+            </div>
+            <div>
+              <h1>Control de Asistencias y Pase de Lista</h1>
+              <p>Registra asistencias en lote, escanea credenciales QR o consulta el historial del taller</p>
+            </div>
           </div>
 
           <!-- Mode Switcher Tabs -->
@@ -1279,10 +1304,15 @@ onMounted(() => {
       <!-- TAB 5: HORARIOS SEMANALES                              -->
       <!-- ======================================================= -->
       <div v-if="activeTab === 'horarios'" class="tab-content">
-        <div class="section-title-bar">
-          <div>
-            <h2>Horarios Semanales de Clases</h2>
-            <p>Distribución de sesiones impartidas por día de la semana</p>
+        <div class="page-title section-title-bar">
+          <div class="title-with-icon">
+            <div class="title-icon">
+              <Calendar :size="24" :stroke-width="2" />
+            </div>
+            <div>
+              <h1>Horarios Semanales de Clases</h1>
+              <p>Distribución de sesiones impartidas por día de la semana</p>
+            </div>
           </div>
           <span class="badge-pill-count">
             Total horas: {{ totalWeeklyHours }} hrs/semana
@@ -1333,10 +1363,15 @@ onMounted(() => {
       <!-- TAB 6: MI PERFIL                                       -->
       <!-- ======================================================= -->
       <div v-if="activeTab === 'perfil'" class="tab-content">
-        <div class="section-title-bar">
-          <div>
-            <h2>Mi Perfil Institucional</h2>
-            <p>Datos curriculares y configuración de tu cuenta docente</p>
+        <div class="page-title section-title-bar">
+          <div class="title-with-icon">
+            <div class="title-icon">
+              <User :size="24" :stroke-width="2" />
+            </div>
+            <div>
+              <h1>Mi Perfil Institucional</h1>
+              <p>Datos curriculares y configuración de tu cuenta docente</p>
+            </div>
           </div>
         </div>
 
@@ -1391,10 +1426,19 @@ onMounted(() => {
             </div>
           </div>
         </div>
-      </div>
+            </div>
 
+      <!-- ======================================================= -->
+      <!-- 7. CONFIGURACIÓN PERSONAL (SEGURIDAD Y TEMAS)          -->
+      <!-- ======================================================= -->
+      <div v-if="activeTab === 'configuracion'" class="tab-content">
+        <UserConfigSettings
+          role-title="Configuración de Docente"
+          role-subtitle="Personaliza tu tema visual preferido y gestiona la contraseña de tu cuenta"
+        />
+      </div>
     </div>
   </DashboardLayout>
 </template>
 
-<style scoped src="../../../assets/styles/docente.css"></style>
+<style src="../../../assets/styles/docente.css"></style>

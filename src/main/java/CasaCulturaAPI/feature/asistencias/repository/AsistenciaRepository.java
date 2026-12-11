@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Optional;
 
 public interface AsistenciaRepository extends JpaRepository<Asistencia, Long> {
+    List<Asistencia> findByInscripcion(Inscripcion inscripcion);
     Optional<Asistencia> findByInscripcionAndHorarioAndFecha(Inscripcion inscripcion, Horario horario, LocalDate fecha);
     List<Asistencia> findByFechaOrderByHoraRegistroAsc(LocalDate fecha);
     List<Asistencia> findByInscripcionAlumnoIdOrderByFechaDescHoraRegistroDesc(Long alumnoId);

@@ -21,7 +21,7 @@ public class AsistenciaController {
     private final AsistenciaService service;
 
     @PostMapping("/qr")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'DOCENTE', 'SUPERVISOR')")
+    @PreAuthorize("permitAll()")
     public ResponseEntity<ApiResponse<?>> registrar(@Valid @RequestBody AsistenciaQrRequest request) {
         return ResponseEntity.ok(new ApiResponse<>(true, "Asistencia registrada correctamente.",
                 service.registrarPorQr(request)));

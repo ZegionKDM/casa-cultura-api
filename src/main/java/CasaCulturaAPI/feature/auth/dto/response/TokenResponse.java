@@ -8,4 +8,6 @@ public class TokenResponse {
     private String token;
     private String type;
     private long expiresIn;
+    private Boolean mustChangePassword;
+    private Boolean debeCambiarPassword;
 }

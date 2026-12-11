@@ -1,5 +1,6 @@
 <script setup>
 import { reactive, watch, ref } from 'vue'
+import { useUnsavedChangesModal } from '../../../composables/useUnsavedChangesModal.js'
 import { X } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -14,6 +15,15 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'save'])
+
+function isFormDirty() {
+  return Boolean(form.nombre.trim())
+}
+
+const { handleBackdropMouseDown, handleBackdropMouseUp, handleCloseAttempt } = useUnsavedChangesModal(
+  isFormDirty,
+  () => emit('close')
+)
 
 const form = reactive({
   nombre: ''
@@ -49,14 +59,15 @@ function handleSubmit() {
   <div
     v-if="show"
     class="modal-backdrop"
-    @click.self="emit('close')"
+    @mousedown="handleBackdropMouseDown" @mouseup="handleBackdropMouseUp"
   >
     <div class="modal-card">
       <div class="modal-header">
         <h3>Nueva Categoría de Edad</h3>
         <button
           class="modal-close"
-          @click="emit('close')"
+          type="button"
+          @click="handleCloseAttempt"
         >
           <X :size="20" />
         </button>
@@ -84,7 +95,7 @@ function handleSubmit() {
           <button
             type="button"
             class="btn-cancel"
-            @click="emit('close')"
+            @click="handleCloseAttempt"
           >
             Cancelar
           </button>

@@ -1,5 +1,6 @@
 <script setup>
 import { reactive, ref, computed, watch } from 'vue'
+import { useUnsavedChangesModal } from '../../../composables/useUnsavedChangesModal.js'
 import {
   X,
   Search,
@@ -35,6 +36,15 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'save'])
+
+function isFormDirty() {
+  return Boolean(selectedEnrollment.value)
+}
+
+const { handleBackdropMouseDown, handleBackdropMouseUp, handleCloseAttempt } = useUnsavedChangesModal(
+  isFormDirty,
+  () => emit('close')
+)
 
 const searchStudent = ref('')
 const selectedEnrollment = ref(null)
@@ -115,14 +125,15 @@ function handleSubmit() {
   <div
     v-if="show"
     class="modal-backdrop"
-    @click.self="emit('close')"
+    @mousedown="handleBackdropMouseDown" @mouseup="handleBackdropMouseUp"
   >
     <div class="modal-card">
       <div class="modal-header">
         <h3>Registrar Asistencia Manual</h3>
         <button
           class="modal-close"
-          @click="emit('close')"
+          type="button"
+          @click="handleCloseAttempt"
         >
           <X :size="20" />
         </button>
@@ -251,7 +262,7 @@ function handleSubmit() {
           <button
             type="button"
             class="btn-cancel"
-            @click="emit('close')"
+            @click="handleCloseAttempt"
           >
             Cancelar
           </button>

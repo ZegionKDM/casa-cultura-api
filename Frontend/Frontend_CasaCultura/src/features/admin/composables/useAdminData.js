@@ -34,9 +34,10 @@ export function useAdminData() {
     toast.message = message
     toast.type = type
     toast.show = true
+    const timeoutDuration = type === 'error' ? 5500 : 3500
     toastTimeout = setTimeout(() => {
       toast.show = false
-    }, 3500)
+    }, timeoutDuration)
   }
 
   async function loadAllData(force = false) {
@@ -49,7 +50,10 @@ export function useAdminData() {
       Object.assign(data, res)
       hasLoaded.value = true
     } catch (err) {
-      showToast(err.message || 'Error cargando información', 'error')
+      console.warn('Advertencia al sincronizar datos globales:', err)
+      if (force) {
+        showToast(err.message || 'Error cargando información', 'error')
+      }
     } finally {
       isLoading.value = false
     }

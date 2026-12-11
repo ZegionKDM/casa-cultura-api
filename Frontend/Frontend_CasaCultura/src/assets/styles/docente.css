@@ -53,26 +53,19 @@
   flex-wrap: wrap;
 }
 
-.role-pill {
+.hero-badge-row .role-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   padding: 4px 12px;
-  background: #eef2ff;
-  border: 1px solid #c7d2fe;
-  color: #4338ca;
+  background: var(--accent-soft-bg, #eef2ff);
+  border: 1px solid var(--accent-soft-border, #c7d2fe);
+  color: var(--accent-soft-text, #4051a3);
   border-radius: 20px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
-}
-
-.pulse-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 6px #10b981;
+  text-align: center;
 }
 
 .specialty-pill {
@@ -99,13 +92,15 @@
 
 .hero-heading {
   margin: 0;
-  font-size: 24px;
-  font-weight: 800;
-  color: #0f172a;
+  font-size: var(--page-title-size, 24px);
+  font-weight: var(--page-title-weight, 700);
+  line-height: var(--page-title-line-height, 1.25);
+  letter-spacing: var(--page-title-tracking, -0.02em);
+  color: var(--text-primary, #0f172a);
 }
 
 .text-brand {
-  color: #4f46e5;
+  color: var(--accent-primary, #4051a3);
 }
 
 .hero-subtext {
@@ -229,7 +224,7 @@
   color: #64748b;
 }
 
-.title-with-icon {
+.panel-header .title-with-icon {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -477,7 +472,7 @@
   display: flex;
   align-items: center;
 }
-.search-icon {
+.search-input-wrap > .search-icon {
   position: absolute;
   left: 12px;
   width: 17px;
@@ -755,14 +750,15 @@
 }
 .section-title-bar h2 {
   margin: 0;
-  font-size: 20px;
-  font-weight: 800;
-  color: #0f172a;
+  font-size: var(--page-title-size, 24px);
+  font-weight: var(--page-title-weight, 700);
+  line-height: var(--page-title-line-height, 1.25);
+  color: var(--text-primary, #0f172a);
 }
 .section-title-bar p {
   margin: 3px 0 0;
-  font-size: 13px;
-  color: #64748b;
+  font-size: var(--page-subtitle-size, 13.5px);
+  color: var(--text-secondary, #64748b);
 }
 .badge-pill-count {
   font-size: 12px;
@@ -1238,3 +1234,151 @@
 
 .fade-enter-active, .fade-leave-active { transition: opacity 0.25s ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
+
+
+/* ==========================================================================
+   PORTAL DOCENTE - COMPLETE DARK THEME RULES
+   ========================================================================== */
+[data-theme="dark"] .teacher-hero-card,
+[data-theme="dark"] .panel,
+[data-theme="dark"] .filter-card,
+[data-theme="dark"] .group-item-card,
+[data-theme="dark"] .roster-item-card,
+[data-theme="dark"] .day-col-card,
+[data-theme="dark"] .slot-card,
+[data-theme="dark"] .profile-summary-card,
+[data-theme="dark"] .table-wrap,
+[data-theme="dark"] .stat-card,
+[data-theme="dark"] .roster-save-bar {
+  background: #0f172a !important;
+  border-color: #1e293b !important;
+  color: #f1f5f9 !important;
+}
+
+[data-theme="dark"] .hero-heading,
+[data-theme="dark"] .section-title-bar h2,
+[data-theme="dark"] .panel-header h3,
+[data-theme="dark"] .slot-title,
+[data-theme="dark"] .profile-summary-card h3,
+[data-theme="dark"] .data-val,
+[data-theme="dark"] .stat-value,
+[data-theme="dark"] .day-title {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .hero-subtext,
+[data-theme="dark"] .section-title-bar p,
+[data-theme="dark"] .panel-header p,
+[data-theme="dark"] .form-label,
+[data-theme="dark"] .stat-label,
+[data-theme="dark"] .data-label,
+[data-theme="dark"] .slot-workshop,
+[data-theme="dark"] .day-sub,
+[data-theme="dark"] .text-sub {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .specialty-pill,
+[data-theme="dark"] .day-col-header,
+[data-theme="dark"] .mode-switcher,
+[data-theme="dark"] .segmented-state-picker,
+[data-theme="dark"] .select-control,
+[data-theme="dark"] .input-control {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .switcher-tab {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .switcher-tab.is-active {
+  background: #2563eb !important;
+  color: #ffffff !important;
+}
+
+[data-theme="dark"] .seg-btn {
+  background: transparent !important;
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .seg-btn.is-selected {
+  background: #334155 !important;
+  color: #ffffff !important;
+}
+
+[data-theme="dark"] .profile-data-row {
+  border-bottom-color: #1e293b !important;
+}
+
+[data-theme="dark"] .hist-tabs-bar {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+}
+
+[data-theme="dark"] .hist-tab {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .hist-tab.is-active {
+  background: #334155 !important;
+  color: #ffffff !important;
+}
+/* ==========================================================
+   RESPONSIVE DESIGN (Docente Portal)
+   ========================================================== */
+@media (max-width: 768px) {
+  .teacher-hero-card {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 18px 16px;
+    gap: 14px;
+  }
+
+  .hero-actions {
+    width: 100%;
+  }
+
+  .btn-hero-action {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .roster-save-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .roster-save-bar button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .filters-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .filter-select,
+  .search-input {
+    width: 100%;
+  }
+
+  .header-actions {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .header-actions button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .switcher-bar {
+    width: 100%;
+    overflow-x: auto;
+  }
+}

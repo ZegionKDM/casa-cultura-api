@@ -1,5 +1,7 @@
 <script setup>
-import { QrCode, Printer, X, User } from 'lucide-vue-next'
+import { ref, watch } from 'vue'
+import { QrCode as QrIcon, Info, X, User, Calendar } from 'lucide-vue-next'
+import QRCode from 'qrcode'
 
 const props = defineProps({
   show: {
@@ -14,16 +16,60 @@ const props = defineProps({
 
 const emit = defineEmits(['close'])
 
-function handlePrint() {
-  window.print()
+let isBackdropMouseDown = false
+function onBackdropMouseDown(e) {
+  isBackdropMouseDown = (e.target === e.currentTarget)
 }
+function onBackdropMouseUp(e) {
+  if (isBackdropMouseDown && e.target === e.currentTarget) {
+    emit('close')
+  }
+  isBackdropMouseDown = false
+}
+
+const qrDataUrl = ref('')
+const selectedVigencia = ref('Ciclo 2026-A')
+
+function calculateDefaultVigencia(info) {
+  if (info?.vigencia) return info.vigencia
+  const now = new Date()
+  const year = now.getFullYear()
+  const isA = now.getMonth() < 6
+  return `Ciclo ${year}-${isA ? 'A' : 'B'}`
+}
+
+watch(
+  () => props.credentialInfo,
+  async (newInfo) => {
+    if (newInfo) {
+      selectedVigencia.value = calculateDefaultVigencia(newInfo)
+      // Generar código QR único para la credencial
+      const payload = newInfo.qrCredential || newInfo.matricula || `ALU-${newInfo.id}`
+      try {
+        qrDataUrl.value = await QRCode.toDataURL(payload, {
+          width: 140,
+          margin: 1,
+          color: {
+            dark: '#0f172a',
+            light: '#ffffff'
+          }
+        })
+      } catch (err) {
+        console.error('Error generando QR para credencial:', err)
+        qrDataUrl.value = ''
+      }
+    }
+  },
+  { immediate: true }
+)
+
 </script>
 
 <template>
-  <div v-if="show && credentialInfo" class="modal-backdrop" @click.self="emit('close')">
+  <div v-if="show && credentialInfo" class="modal-backdrop" @mousedown="onBackdropMouseDown" @mouseup="onBackdropMouseUp">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Credencial Digital Estudiantil</h3>
+        <h3>Credencial Digital Estudiantil Oficial</h3>
         <button
           class="close-btn"
           type="button"
@@ -35,7 +81,21 @@ function handlePrint() {
       </div>
 
       <div class="modal-body">
-        <div class="credential-preview">
+        <!-- Selector interactivo de Vigencia -->
+        <div class="vigencia-selector-bar">
+          <label for="vigencia-select-2">
+            <Calendar :size="14" />
+            <span>Periodo de Vigencia Oficial:</span>
+          </label>
+          <select id="vigencia-select-2" v-model="selectedVigencia" class="vigencia-select">
+            <option value="Ciclo 2026-A">Ciclo 2026-A (Primer Semestre)</option>
+            <option value="Ciclo 2026-B">Ciclo 2026-B (Segundo Semestre)</option>
+            <option value="Ciclo 2027-A">Ciclo 2027-A</option>
+            <option value="Ciclo 2027-B">Ciclo 2027-B</option>
+          </select>
+        </div>
+
+        <div class="credential-preview printable-card">
           <div class="cred-header">
             <h4>CASA DE LA CULTURA DE TLAXIACO</h4>
             <span>Credencial Digital Estudiantil</span>
@@ -56,28 +116,32 @@ function handlePrint() {
 
             <div class="cred-qr">
               <div class="qr-box">
-                <QrCode :size="110" />
+                <img
+                  v-if="qrDataUrl"
+                  :src="qrDataUrl"
+                  alt="Código QR Único"
+                  class="qr-code-img"
+                />
+                <QrIcon v-else :size="110" />
               </div>
               <small>{{ credentialInfo.matricula }}</small>
             </div>
 
             <div class="cred-info">
-              <strong>{{ credentialInfo.nombreCompleto }}</strong>
+              <strong class="student-name-title">{{ credentialInfo.nombreCompleto || credentialInfo.alumno || (credentialInfo.nombre + ' ' + (credentialInfo.apellidoPaterno || '')) }}</strong>
               <p><strong>Matrícula:</strong> {{ credentialInfo.matricula }}</p>
-              <p><strong>Vigencia:</strong> {{ credentialInfo.vigencia || 'Ciclo 2026' }}</p>
+              <p><strong>Vigencia:</strong> {{ selectedVigencia }}</p>
               <span class="cred-badge">ESTUDIANTE ACTIVO</span>
             </div>
           </div>
         </div>
 
-        <div class="cred-actions">
-          <button
-            type="button"
-            class="secondary-button"
-            @click="handlePrint"
-          >
-            <Printer :size="16" /> Imprimir Credencial
-          </button>
+        <div class="cred-notice-box">
+          <Info :size="18" class="notice-icon" />
+          <div class="notice-content">
+            <strong>Visor Digital de Solo Lectura</strong>
+            <p>Esta vista es exclusiva para consulta de datos y visualización del código QR en pantalla. Para la impresión masiva oficial en plantilla (tamaño Carta u Oficio), utiliza el módulo <strong>Credencial QR</strong> en el menú lateral.</p>
+          </div>
         </div>
       </div>
     </div>
@@ -88,21 +152,21 @@ function handlePrint() {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(4px);
+  background-color: rgba(15, 23, 42, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 1100;
   padding: 16px;
+  overscroll-behavior: contain;
 }
 
 .modal-card {
   background: white;
   border-radius: 16px;
   width: 100%;
-  max-width: 520px;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
+  max-width: 530px;
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.25);
   overflow: hidden;
 }
 
@@ -122,16 +186,12 @@ function handlePrint() {
 }
 
 .close-btn {
-  background: transparent;
+  background: none;
   border: none;
-  cursor: pointer;
   color: #64748b;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 6px;
-  border-radius: 8px;
-  transition: all 0.2s;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 6px;
 }
 
 .close-btn:hover {
@@ -141,52 +201,104 @@ function handlePrint() {
 
 .modal-body {
   padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
 
-.credential-preview {
-  border: 2px solid #4051a3;
-  border-radius: 12px;
-  overflow: hidden;
+.vigencia-selector-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   background: #f8fafc;
-  margin-bottom: 20px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  font-size: 13px;
+}
+
+.vigencia-selector-bar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.vigencia-select {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: white;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.vigencia-select:focus {
+  outline: none;
+  border-color: #6366f1;
+}
+
+/* CREDENCIAL ESTUDIANTIL: Fondo Blanco en el centro y alto contraste */
+.credential-preview {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.12);
+  border: 2px solid #2563eb;
+  position: relative;
 }
 
 .cred-header {
-  background: #4051a3;
-  color: white;
-  padding: 14px 18px;
+  background: linear-gradient(135deg, #1e40af 0%, #3b82f6 100%) !important;
+  color: #ffffff !important;
+  padding: 13px 16px;
   text-align: center;
 }
 
 .cred-header h4 {
   margin: 0;
-  font-size: 15px;
-  letter-spacing: 0.5px;
+  font-size: 14px;
+  letter-spacing: 0.8px;
+  font-weight: 800;
+  color: #ffffff !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 .cred-header span {
   font-size: 11px;
-  opacity: 0.9;
+  font-weight: 600;
+  color: #dbeafe !important;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  display: block;
+  margin-top: 2px;
 }
 
 .cred-body {
-  display: flex;
-  padding: 20px;
+  display: grid;
+  grid-template-columns: 105px 105px 1fr;
   gap: 16px;
+  padding: 20px;
   align-items: center;
+  background: #ffffff !important;
+  color: #0f172a !important;
 }
 
 .cred-photo-box {
-  width: 90px;
-  height: 110px;
-  flex-shrink: 0;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
+  width: 105px;
+  height: 120px;
+  border-radius: 10px;
   overflow: hidden;
-  background: #e2e8f0;
+  background: #f8fafc !important;
+  border: 2px solid #cbd5e1 !important;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
 }
 
 .cred-photo-img {
@@ -197,12 +309,7 @@ function handlePrint() {
 }
 
 .cred-photo-placeholder {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  color: #94a3b8;
+  color: #94a3b8 !important;
 }
 
 .cred-qr {
@@ -210,48 +317,78 @@ function handlePrint() {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
 }
 
 .qr-box {
-  padding: 8px;
-  background: white;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  color: #1e293b;
+  width: 105px;
+  height: 105px;
+  background: #ffffff !important;
+  border-radius: 10px;
+  border: 1.5px solid #e2e8f0 !important;
+  padding: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+}
+
+.qr-code-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.cred-qr small {
+  font-size: 10.5px;
+  font-family: monospace;
+  color: #475569 !important;
+  font-weight: 700;
 }
 
 .cred-info {
-  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
-.cred-info strong {
-  display: block;
+.cred-info strong,
+.cred-info .student-name-title {
   font-size: 15px;
-  color: #0f172a;
-  margin-bottom: 6px;
+  font-weight: 800;
+  color: #0f172a !important;
+  line-height: 1.35;
+  display: block;
+  letter-spacing: -0.01em;
 }
 
 .cred-info p {
-  margin: 4px 0;
-  font-size: 12px;
-  color: #475569;
+  margin: 0;
+  font-size: 12.5px;
+  color: #475569 !important;
+}
+
+.cred-info p strong {
+  color: #0f172a !important;
+  font-weight: 700;
 }
 
 .cred-badge {
   display: inline-block;
-  background: #dcfce7;
-  color: #15803d;
-  padding: 2px 8px;
+  background: #dcfce7 !important;
+  color: #15803d !important;
+  border: 1px solid #86efac !important;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 3px 10px;
   border-radius: 12px;
-  font-size: 10px;
-  font-weight: 700;
   margin-top: 6px;
+  width: fit-content;
+  letter-spacing: 0.5px;
 }
 
 .cred-actions {
   display: flex;
-  justify-content: center;
+  justify-content: flex-end;
 }
 
 .secondary-button {
@@ -259,18 +396,108 @@ function handlePrint() {
   align-items: center;
   gap: 8px;
   padding: 10px 18px;
-  background: white;
+  border-radius: 10px;
   border: 1px solid #cbd5e1;
-  border-radius: 8px;
+  background: #f8fafc;
   color: #334155;
-  font-weight: 600;
   font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: opacity 150ms ease-out, transform 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
 }
 
 .secondary-button:hover {
+  background: #e2e8f0;
+}
+
+.cred-notice-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
   background: #f8fafc;
-  border-color: #94a3b8;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 12px 16px;
+  color: #475569;
+}
+
+.notice-icon {
+  color: #2563eb;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.notice-content strong {
+  display: block;
+  font-size: 13px;
+  color: #1e293b;
+  margin-bottom: 2px;
+}
+
+.notice-content p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #64748b;
+}
+
+.notice-content strong b,
+.notice-content p strong {
+  color: #0f172a;
+}
+
+.cred-info {
+  min-width: 0;
+  word-break: break-word;
+}
+
+@media (max-width: 600px) {
+  .modal-card {
+    max-width: 100% !important;
+    margin: 10px;
+  }
+
+  .cred-body {
+    grid-template-columns: auto auto !important;
+    grid-template-areas:
+      "photo qr"
+      "info info" !important;
+    justify-content: center !important;
+    gap: 16px !important;
+    padding: 16px !important;
+  }
+
+  .cred-photo-box {
+    grid-area: photo !important;
+    justify-self: center !important;
+  }
+
+  .cred-qr {
+    grid-area: qr !important;
+    justify-self: center !important;
+  }
+
+  .cred-info {
+    grid-area: info !important;
+    text-align: center !important;
+    width: 100% !important;
+  }
+
+  .cred-badge {
+    margin-left: auto !important;
+    margin-right: auto !important;
+  }
+}
+
+@media (max-width: 380px) {
+  .cred-body {
+    grid-template-columns: 1fr !important;
+    grid-template-areas:
+      "photo"
+      "qr"
+      "info" !important;
+    gap: 12px !important;
+    padding: 12px !important;
+  }
 }
 </style>

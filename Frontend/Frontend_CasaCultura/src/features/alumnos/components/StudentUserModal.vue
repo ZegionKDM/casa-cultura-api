@@ -1,6 +1,12 @@
 <script setup>
 import { ref, watch } from 'vue'
-import { UserCheck, X } from 'lucide-vue-next'
+import {
+  UserCheck,
+  X,
+  Camera,
+  Trash2,
+  User
+} from 'lucide-vue-next'
 
 const props = defineProps({
   show: {
@@ -14,18 +20,50 @@ const props = defineProps({
   errorMessage: {
     type: String,
     default: ''
+  },
+  defaultUsername: {
+    type: String,
+    default: ''
+  },
+  targetName: {
+    type: String,
+    default: ''
+  },
+  initialPhotoUrl: {
+    type: String,
+    default: ''
   }
 })
 
-const emit = defineEmits(['close', 'confirm'])
+const emit = defineEmits(['close', 'confirm', 'open-camera'])
 
 const password = ref('Alumno123!')
+const localPhotoUrl = ref('')
 const localError = ref('')
+const backdropPointerDown = ref(false)
+
+function onBackdropMouseDown(event) {
+  backdropPointerDown.value = event.target === event.currentTarget
+}
+
+function onBackdropMouseUp(event) {
+  if (backdropPointerDown.value && event.target === event.currentTarget && !props.isSaving) {
+    emit('close')
+  }
+  backdropPointerDown.value = false
+}
 
 watch(() => props.show, (newVal) => {
   if (newVal) {
     password.value = 'Alumno123!'
+    localPhotoUrl.value = props.initialPhotoUrl || ''
     localError.value = ''
+  }
+})
+
+watch(() => props.initialPhotoUrl, (newVal) => {
+  if (newVal) {
+    localPhotoUrl.value = newVal
   }
 })
 
@@ -40,12 +78,16 @@ function handleSubmit() {
     return
   }
   localError.value = ''
-  emit('confirm', val)
+  emit('confirm', {
+    nombreUsuario: (props.defaultUsername || '').trim(),
+    password: val,
+    fotoUrl: localPhotoUrl.value?.trim() || null
+  })
 }
 </script>
 
 <template>
-  <div v-if="show" class="modal-backdrop" @click.self="emit('close')">
+  <div v-if="show" class="modal-backdrop" @mousedown="onBackdropMouseDown" @mouseup="onBackdropMouseUp">
     <div class="modal-card">
       <div class="modal-header">
         <div class="header-title">
@@ -65,9 +107,43 @@ function handleSubmit() {
       <form @submit.prevent="handleSubmit">
         <div class="modal-body">
           <p class="modal-help-text">
-            Se generará automáticamente un usuario y contraseña para que el alumno acceda al portal de estudiantes.
+            Genera las credenciales de acceso para
+            <strong v-if="targetName">{{ targetName }}</strong>
+            <span v-else>el alumno</span>
+            en el portal de estudiantes con rol <strong>ALUMNO</strong>.
           </p>
 
+          <!-- Predefined Matricula Username (Readonly) -->
+          <div class="field">
+            <label>Nombre de Usuario Predefinido (Matrícula)</label>
+            <div class="readonly-badge-box">
+              <span class="user-matricula-text">{{ defaultUsername || 'ALU-2026-0001' }}</span>
+              <span class="badge-role-tag">Matrícula Oficial</span>
+            </div>
+            <span class="field-hint">El sistema asigna la matrícula oficial directamente como usuario de acceso.</span>
+          </div>
+
+          <!-- Student Profile Photo (Optional Update) -->
+          <div class="field">
+            <label>Foto de Perfil del Alumno</label>
+            <div class="photo-preview-inline">
+              <div class="photo-thumb-sm">
+                <img v-if="localPhotoUrl" :src="localPhotoUrl" alt="Foto perfil" class="thumb-img" />
+                <User v-else :size="20" class="thumb-placeholder" />
+              </div>
+              <div class="photo-actions-inline">
+                <button type="button" class="btn-change-photo-sm" @click="emit('open-camera')">
+                  <Camera :size="13" />
+                  <span>{{ localPhotoUrl ? 'Cambiar Foto' : 'Tomar / Asignar Foto' }}</span>
+                </button>
+                <button v-if="localPhotoUrl" type="button" class="btn-remove-photo-sm" title="Quitar foto" @click="localPhotoUrl = ''">
+                  <Trash2 :size="13" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Initial Password -->
           <div class="field">
             <label for="initial-student-pass">Contraseña Inicial * (Mínimo 8 caracteres)</label>
             <input
@@ -110,30 +186,30 @@ function handleSubmit() {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(4px);
+  background-color: rgba(15, 23, 42, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 1100;
   padding: 16px;
+  overscroll-behavior: contain;
 }
 
 .modal-card {
-  background: white;
-  border-radius: 16px;
   width: 100%;
   max-width: 440px;
+  background: white;
+  border-radius: 14px;
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
   overflow: hidden;
 }
 
 .modal-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 18px 24px;
-  border-bottom: 1px solid #e2e8f0;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid #f1f5f9;
 }
 
 .header-title {
@@ -143,41 +219,43 @@ function handleSubmit() {
 }
 
 .header-icon {
-  color: #10b981;
+  color: #4f46e5;
 }
 
-.modal-header h3 {
+.header-title h3 {
   margin: 0;
   font-size: 16px;
   font-weight: 700;
-  color: #0f172a;
+  color: #1e293b;
 }
 
 .close-btn {
   background: transparent;
   border: none;
+  color: #94a3b8;
   cursor: pointer;
-  color: #64748b;
+  padding: 4px;
+  border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px;
-  border-radius: 8px;
-  transition: all 0.2s;
 }
 
 .close-btn:hover {
   background: #f1f5f9;
-  color: #0f172a;
+  color: #475569;
 }
 
 .modal-body {
-  padding: 20px 24px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .modal-help-text {
-  margin: 0 0 16px;
-  font-size: 13px;
+  margin: 0;
+  font-size: 13.5px;
   color: #64748b;
   line-height: 1.5;
 }
@@ -189,42 +267,149 @@ function handleSubmit() {
 }
 
 .field label {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #334155;
 }
 
-.field input {
+.readonly-badge-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   padding: 10px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.user-matricula-text {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1e293b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.badge-role-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: #4338ca;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.photo-preview-inline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: #fbfbfc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.photo-thumb-sm {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.thumb-placeholder {
+  color: #94a3b8;
+}
+
+.photo-actions-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-change-photo-sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  border-radius: 6px;
+  color: #4338ca;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 150ms ease-out, transform 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
+}
+
+.btn-change-photo-sm:hover {
+  background: #e0e7ff;
+}
+
+.btn-remove-photo-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  color: #dc2626;
+  cursor: pointer;
+}
+
+.btn-remove-photo-sm:hover {
+  background: #fee2e2;
+}
+
+.field input {
+  padding: 10px 12px;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 13.5px;
   outline: none;
-  transition: border-color 0.2s;
+  background: #ffffff;
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
 
 .field input:focus {
-  border-color: #10b981;
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.1);
+  border-color: #4f46e5;
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1);
 }
 
 .field input.has-error {
   border-color: #ef4444;
 }
 
+.field-hint {
+  font-size: 11px;
+  color: #64748b;
+}
+
 .error-text {
-  font-size: 12px;
+  font-size: 11.5px;
   color: #ef4444;
-  margin-top: 2px;
 }
 
 .modal-footer {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 12px;
-  padding: 16px 24px;
+  gap: 10px;
+  padding: 16px 20px;
   background: #f8fafc;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid #f1f5f9;
 }
 
 .cancel-button {
@@ -232,11 +417,10 @@ function handleSubmit() {
   background: white;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
-  color: #475569;
-  font-weight: 600;
   font-size: 13px;
+  font-weight: 600;
+  color: #475569;
   cursor: pointer;
-  transition: all 0.2s;
 }
 
 .cancel-button:hover:not(:disabled) {
@@ -245,21 +429,21 @@ function handleSubmit() {
 
 .submit-button {
   padding: 9px 18px;
-  background: #10b981;
+  background: #4f46e5;
   border: none;
   border-radius: 8px;
-  color: white;
-  font-weight: 600;
   font-size: 13px;
+  font-weight: 600;
+  color: white;
   cursor: pointer;
-  transition: background-color 0.2s;
 }
 
 .submit-button:hover:not(:disabled) {
-  background: #059669;
+  background: #4338ca;
 }
 
-.submit-button:disabled, .cancel-button:disabled {
+.submit-button:disabled,
+.cancel-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }

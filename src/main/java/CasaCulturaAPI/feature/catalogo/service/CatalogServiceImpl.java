@@ -18,19 +18,14 @@ import CasaCulturaAPI.feature.catalogo.repository.*;
 import CasaCulturaAPI.feature.docentes.repository.*;
 import CasaCulturaAPI.feature.inscripciones.repository.*;
 import CasaCulturaAPI.feature.pagos.repository.*;
-import CasaCulturaAPI.feature.alumnos.repository.*;
-import CasaCulturaAPI.feature.asistencias.repository.*;
-import CasaCulturaAPI.feature.auth.repository.*;
-import CasaCulturaAPI.feature.catalogo.repository.*;
-import CasaCulturaAPI.feature.docentes.repository.*;
-import CasaCulturaAPI.feature.inscripciones.repository.*;
-import CasaCulturaAPI.feature.pagos.repository.*;
 import CasaCulturaAPI.feature.catalogo.service.CatalogService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -42,6 +37,7 @@ public class CatalogServiceImpl implements CatalogService {
     private final OfertaCursoRepository ofertaRepository;
     private final GrupoRepository grupoRepository;
     private final HorarioRepository horarioRepository;
+    private final AsignacionDocenteRepository asignacionDocenteRepository;
 
     @Override @Transactional
     public CatalogResponse crearCurso(CursoRequest request) {
@@ -81,7 +77,7 @@ public class CatalogServiceImpl implements CatalogService {
     public List<CatalogResponse> listarCategorias() { return categoriaRepository.findAll().stream().map(this::categoria).toList(); }
     @Override @Transactional
     public CatalogResponse crearOferta(OfertaCursoRequest request) {
-        if (!request.getFechaInicio().isBefore(request.getFechaFin())) throw new IllegalArgumentException("La fecha de inicio debe ser anterior a la fecha de fin.");
+        validateOfferDates(request);
         Curso curso = cursoRepository.findById(request.getCursoId()).orElseThrow(() -> new ResourceNotFoundException("Curso no encontrado."));
         return oferta(ofertaRepository.save(OfertaCurso.builder().curso(curso).tipo(request.getTipo())
                 .fechaInicio(request.getFechaInicio()).fechaFin(request.getFechaFin()).build()));
@@ -126,6 +122,22 @@ public class CatalogServiceImpl implements CatalogService {
     public CatalogResponse crearHorario(HorarioRequest request) {
         if (!request.getHoraInicio().isBefore(request.getHoraFin())) throw new IllegalArgumentException("La hora de inicio debe ser anterior a la hora de fin.");
         Grupo grupo = grupoRepository.findById(request.getGrupoId()).orElseThrow(() -> new ResourceNotFoundException("Grupo no encontrado."));
+
+        List<Horario> existentes = horarioRepository.findByGrupoId(grupo.getId());
+        boolean overlap = existentes.stream().anyMatch(h ->
+                h.getDia().equals(request.getDia()) &&
+                request.getHoraInicio().isBefore(h.getHoraFin()) &&
+                request.getHoraFin().isAfter(h.getHoraInicio())
+        );
+        if (overlap) {
+            throw new IllegalArgumentException(String.format(
+                    "El grupo ya cuenta con un horario el día %s que se empalma con %s - %s.",
+                    request.getDia(), request.getHoraInicio(), request.getHoraFin()
+            ));
+        }
+
+        validarConflictoDocente(grupo, request.getDia(), request.getHoraInicio(), request.getHoraFin(), null);
+
         return horario(horarioRepository.save(Horario.builder().grupo(grupo).dia(request.getDia())
                 .horaInicio(request.getHoraInicio()).horaFin(request.getHoraFin()).build()));
     }
@@ -186,6 +198,8 @@ public class CatalogServiceImpl implements CatalogService {
                     ));
                 }
 
+                validarConflictoDocente(grupo, dia, slot.getHoraInicio(), slot.getHoraFin(), null);
+
                 nuevosParaGuardar.add(Horario.builder()
                         .grupo(grupo)
                         .dia(dia)
@@ -206,6 +220,23 @@ public class CatalogServiceImpl implements CatalogService {
                 .orElseThrow(() -> new ResourceNotFoundException("Horario no encontrado."));
         Grupo grupo = grupoRepository.findById(request.getGrupoId())
                 .orElseThrow(() -> new ResourceNotFoundException("Grupo no encontrado."));
+
+        List<Horario> existentes = horarioRepository.findByGrupoId(grupo.getId());
+        boolean overlap = existentes.stream().anyMatch(h ->
+                !h.getId().equals(id) &&
+                h.getDia().equals(request.getDia()) &&
+                request.getHoraInicio().isBefore(h.getHoraFin()) &&
+                request.getHoraFin().isAfter(h.getHoraInicio())
+        );
+        if (overlap) {
+            throw new IllegalArgumentException(String.format(
+                    "El grupo ya cuenta con un horario el día %s que se empalma con %s - %s.",
+                    request.getDia(), request.getHoraInicio(), request.getHoraFin()
+            ));
+        }
+
+        validarConflictoDocente(grupo, request.getDia(), request.getHoraInicio(), request.getHoraFin(), id);
+
         horario.setGrupo(grupo);
         horario.setDia(request.getDia());
         horario.setHoraInicio(request.getHoraInicio());
@@ -223,6 +254,49 @@ public class CatalogServiceImpl implements CatalogService {
         horarioRepository.delete(horario);
     }
 
+    private void validarConflictoDocente(Grupo grupo, DayOfWeek dia, LocalTime horaInicio, LocalTime horaFin, Long horarioIdIgnorado) {
+        LocalDate today = LocalDate.now();
+        List<AsignacionDocente> asignacionesGrupo = asignacionDocenteRepository.findByGrupoOrderByFechaInicioDesc(grupo);
+        AsignacionDocente asignacionActiva = asignacionesGrupo.stream()
+                .filter(a -> !a.getFechaInicio().isAfter(today) && (a.getFechaFin() == null || !a.getFechaFin().isBefore(today)))
+                .findFirst()
+                .orElse(null);
+
+        if (asignacionActiva == null || asignacionActiva.getDocente() == null) {
+            return;
+        }
+
+        Docente docente = asignacionActiva.getDocente();
+        List<AsignacionDocente> asignacionesDocente = asignacionDocenteRepository.findByDocenteOrderByFechaInicioDesc(docente);
+        List<Grupo> otrosGrupos = asignacionesDocente.stream()
+                .filter(a -> !a.getFechaInicio().isAfter(today) && (a.getFechaFin() == null || !a.getFechaFin().isBefore(today)))
+                .map(AsignacionDocente::getGrupo)
+                .filter(g -> !g.getId().equals(grupo.getId()))
+                .distinct()
+                .toList();
+
+        if (otrosGrupos.isEmpty()) {
+            return;
+        }
+
+        List<Horario> horariosOtros = horarioRepository.findByGrupoIn(otrosGrupos);
+        for (Horario h : horariosOtros) {
+            if (horarioIdIgnorado != null && h.getId().equals(horarioIdIgnorado)) {
+                continue;
+            }
+            if (h.getDia().equals(dia) && horaInicio.isBefore(h.getHoraFin()) && horaFin.isAfter(h.getHoraInicio())) {
+                String docenteNombre = (docente.getPersona() != null)
+                        ? (docente.getPersona().getNombre() + " " + (docente.getPersona().getApellidoPaterno() != null ? docente.getPersona().getApellidoPaterno() : "")).trim()
+                        : "el docente";
+                String grupoOtroNombre = h.getGrupo() != null ? h.getGrupo().getNombreGrupo() : "otro grupo";
+                throw new IllegalArgumentException(String.format(
+                        "Conflicto de horario: El docente %s ya tiene asignada una clase el día %s de %s a %s en el grupo '%s'. Un mismo docente no puede impartir clases simultáneas.",
+                        docenteNombre, dia, h.getHoraInicio(), h.getHoraFin(), grupoOtroNombre
+                ));
+            }
+        }
+    }
+
     private void validateOfferDates(OfertaCursoRequest request) {
         if (!request.getFechaInicio().isBefore(request.getFechaFin())) {
             throw new IllegalArgumentException("La fecha de inicio debe ser anterior a la fecha de fin.");
@@ -232,20 +306,18 @@ public class CatalogServiceImpl implements CatalogService {
     private CatalogResponse curso(Curso x) { return CatalogResponse.builder().id(x.getId()).nombre(x.getNombre()).build(); }
     private CatalogResponse categoria(CategoriaEdad x) { return CatalogResponse.builder().id(x.getId()).nombre(x.getNombre()).build(); }
     private CatalogResponse oferta(OfertaCurso x) { return CatalogResponse.builder().id(x.getId()).cursoId(x.getCurso().getId()).tipo(x.getTipo()).fechaInicio(x.getFechaInicio()).fechaFin(x.getFechaFin()).build(); }
-    private CatalogResponse grupo(Grupo x) { return CatalogResponse.builder().id(x.getId()).ofertaId(x.getOferta().getId()).categoriaId(x.getCategoria().getId()).nombreGrupo(x.getNombreGrupo()).build(); }
-    private CatalogResponse horario(Horario x) {
-        String cursoNombre = null;
-        Long cursoId = null;
-        if (x.getGrupo() != null && x.getGrupo().getOferta() != null && x.getGrupo().getOferta().getCurso() != null) {
-            cursoNombre = x.getGrupo().getOferta().getCurso().getNombre();
-            cursoId = x.getGrupo().getOferta().getCurso().getId();
-        }
+    private CatalogResponse grupo(Grupo x) {
         return CatalogResponse.builder()
                 .id(x.getId())
-                .grupoId(x.getGrupo().getId())
-                .nombreGrupo(x.getGrupo().getNombreGrupo())
-                .cursoId(cursoId)
-                .nombre(cursoNombre)
+                .ofertaId(x.getOferta() != null ? x.getOferta().getId() : null)
+                .categoriaId(x.getCategoria() != null ? x.getCategoria().getId() : null)
+                .nombreGrupo(x.getNombreGrupo())
+                .build();
+    }
+    private CatalogResponse horario(Horario x) {
+        return CatalogResponse.builder()
+                .id(x.getId())
+                .grupoId(x.getGrupo() != null ? x.getGrupo().getId() : null)
                 .dia(x.getDia())
                 .horaInicio(x.getHoraInicio())
                 .horaFin(x.getHoraFin())

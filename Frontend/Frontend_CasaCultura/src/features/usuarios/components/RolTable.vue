@@ -1,10 +1,5 @@
 <script setup>
-import { ref } from 'vue'
-import {
-  MoreVertical,
-  Pencil,
-  Trash2
-} from 'lucide-vue-next'
+import { ShieldCheck, Lock } from 'lucide-vue-next'
 
 const props = defineProps({
   roles: {
@@ -13,12 +8,19 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['edit', 'delete'])
-
-const activeActionMenu = ref(null)
-
-function toggleActionMenu(id) {
-  activeActionMenu.value = activeActionMenu.value === id ? null : id
+function getPortalName(roleName) {
+  switch (roleName) {
+    case 'SUPER_ADMIN':
+      return 'Panel de Administración (/admin)'
+    case 'SUPERVISOR':
+      return 'Portal de Supervisión (/supervisor)'
+    case 'DOCENTE':
+      return 'Portal del Docente (/docente)'
+    case 'ALUMNO':
+      return 'Portal del Alumno (/alumno)'
+    default:
+      return 'Acceso al Sistema'
+  }
 }
 </script>
 
@@ -29,9 +31,9 @@ function toggleActionMenu(id) {
         <tr>
           <th>Rol</th>
           <th>Descripción</th>
-          <th>Permisos</th>
-          <th>Estado</th>
-          <th style="text-align: right; padding-right: 20px;">Acciones</th>
+          <th>Portal Asignado</th>
+          <th>Tipo</th>
+          <th style="text-align: right; padding-right: 20px;">Estado</th>
         </tr>
       </thead>
 
@@ -43,7 +45,7 @@ function toggleActionMenu(id) {
           <td>
             <div class="user-cell">
               <div class="avatar">
-                <span>{{ item.nombre ? item.nombre.charAt(0).toUpperCase() : 'R' }}</span>
+                <ShieldCheck :size="18" class="role-icon" />
               </div>
               <div>
                 <strong>{{ item.nombre }}</strong>
@@ -54,39 +56,23 @@ function toggleActionMenu(id) {
 
           <td>{{ item.descripcion || 'Sin descripción detallada' }}</td>
 
-          <td>Permisos del Sistema</td>
-
           <td>
-            <span class="status">
-              ACTIVO
+            <span class="portal-tag">
+              {{ getPortalName(item.nombre) }}
             </span>
           </td>
 
-          <td style="text-align: right; position: relative;">
-            <button
-              class="action-button"
-              aria-label="Acciones"
-              @click="toggleActionMenu(item.id)"
-            >
-              <MoreVertical :size="19" />
-            </button>
+          <td>
+            <span class="persistent-badge" title="Este rol es fundamental para la estructura del sistema y no puede eliminarse ni modificarse">
+              <Lock :size="12" />
+              Persistente
+            </span>
+          </td>
 
-            <!-- Kebab Popover Menu -->
-            <div
-              v-if="activeActionMenu === item.id"
-              class="row-menu"
-            >
-              <button @click="emit('edit', item); activeActionMenu = null">
-                <Pencil :size="15" /> Editar
-              </button>
-
-              <button
-                class="delete-opt"
-                @click="emit('delete', item.id); activeActionMenu = null"
-              >
-                <Trash2 :size="15" /> Eliminar
-              </button>
-            </div>
+          <td style="text-align: right; padding-right: 20px;">
+            <span class="status">
+              ACTIVO
+            </span>
           </td>
         </tr>
 
@@ -99,3 +85,33 @@ function toggleActionMenu(id) {
     </table>
   </div>
 </template>
+
+<style scoped>
+.role-icon {
+  color: #3b82f6;
+}
+
+.portal-tag {
+  display: inline-block;
+  padding: 4px 10px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #334155;
+}
+
+.persistent-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  background: rgba(14, 165, 233, 0.1);
+  border: 1px solid rgba(14, 165, 233, 0.3);
+  color: #0284c7;
+  border-radius: 14px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+</style>

@@ -16,6 +16,8 @@ public class PagoResponse {
     private LocalDate fechaPago;
     private EstadoPago estado;
     private Double monto;
+    private String metodoPago;
+    private String referencia;
     private String alumno;
     private String matricula;
     private String grupo;

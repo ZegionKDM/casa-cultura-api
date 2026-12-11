@@ -20,5 +20,6 @@ public class AlumnoResponse {
     private String correo;
     private String fotoUrl;
     private String matricula;
+    private String qrCredential;
     private EstadoRegistro estado;
 }

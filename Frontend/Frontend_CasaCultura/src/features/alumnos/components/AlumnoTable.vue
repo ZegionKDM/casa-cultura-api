@@ -16,6 +16,10 @@ const props = defineProps({
   searchQuery: {
     type: String,
     default: ''
+  },
+  usuarios: {
+    type: Array,
+    default: () => []
   }
 })
 
@@ -30,6 +34,11 @@ const activeActionMenu = ref(null)
 
 function toggleActionMenu(id) {
   activeActionMenu.value = activeActionMenu.value === id ? null : id
+}
+
+function hasUserAccount(item) {
+  if (!props.usuarios || props.usuarios.length === 0) return true
+  return props.usuarios.some(u => (u.personaId || u.persona?.id) === item.personaId)
 }
 </script>
 
@@ -69,7 +78,19 @@ function toggleActionMenu(id) {
             </div>
           </td>
 
-          <td>{{ item.matricula }}</td>
+          <td>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <span>{{ item.matricula }}</span>
+              <span
+                v-if="!hasUserAccount(item)"
+                class="status inactive"
+                style="font-size: 11px; padding: 2px 6px;"
+                title="Este alumno aún no cuenta con usuario de acceso"
+              >
+                Sin usuario
+              </span>
+            </div>
+          </td>
 
           <td>{{ item.correo || item.telefono || 'Sin contacto directo' }}</td>
 

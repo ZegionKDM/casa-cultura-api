@@ -2,6 +2,11 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { changePassword, loginUser } from '../../../services/authService'
+import { clearStoredSession, getStoredToken } from '../../../services/apiService'
+import { markSessionActivity } from '../../../services/sessionActivity'
+import { isTokenValid, userMustChangePassword } from '../../../utils/jwt'
+import { useTheme } from '../../../composables/useTheme'
+import PwaInstallButton from '../../../components/common/PwaInstallButton.vue'
 import {
   Lock,
   KeyRound,
@@ -14,7 +19,9 @@ import {
   User,
   LogOut,
   HelpCircle,
-  Heart
+  Heart,
+  QrCode,
+  Check
 } from 'lucide-vue-next'
 
 const router = useRouter()
@@ -26,6 +33,7 @@ const credentials = reactive({
 
 const rememberSession = ref(false)
 const showPassword = ref(false)
+const showCurrentPassword = ref(false)
 const showNewPassword = ref(false)
 const showConfirmPassword = ref(false)
 const isLoading = ref(false)
@@ -33,6 +41,8 @@ const errorMessage = ref('')
 const successMessage = ref('')
 const authenticatedUser = ref(null)
 const mustChangePassword = ref(false)
+const currentPasswordInput = ref('')
+const requireCurrentPasswordInput = ref(false)
 const newPassword = ref('')
 const confirmPassword = ref('')
 const activeToken = ref('')
@@ -40,6 +50,9 @@ const activeToken = ref('')
 const savedUsername = localStorage.getItem('casa-cultura-username')
 
 onMounted(() => {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.setAttribute('data-theme', 'default')
+  }
   if (route.query.expired) {
     errorMessage.value = 'Tu sesión anterior había expirado. Por favor, inicia sesión de nuevo.'
   }
@@ -47,15 +60,45 @@ onMounted(() => {
     credentials.nombreUsuario = savedUsername
     rememberSession.value = true
   }
+
+  // Si el usuario recargó la página con cambio de contraseña obligatorio pendiente,
+  // restaurar el estado bloqueado para exigir el cambio antes de acceder al portal.
+  const storedToken = getStoredToken()
+  const rawUser = localStorage.getItem('casa-cultura-user') || sessionStorage.getItem('casa-cultura-user')
+  if (storedToken && isTokenValid(storedToken) && rawUser) {
+    try {
+      const parsedUser = JSON.parse(rawUser)
+      if (userMustChangePassword(parsedUser)) {
+        authenticatedUser.value = parsedUser
+        activeToken.value = storedToken
+        mustChangePassword.value = true
+        requireCurrentPasswordInput.value = true
+        rememberSession.value = Boolean(localStorage.getItem('casa-cultura-token'))
+      }
+    } catch {
+      clearStoredSession()
+    }
+  } else if (storedToken && !isTokenValid(storedToken)) {
+    clearStoredSession()
+  }
 })
 
 const buttonLabel = computed(() => (isLoading.value ? 'VALIDANDO...' : 'INICIAR SESIÓN'))
 
 // Real-time password criteria
 const hasMinLength = computed(() => newPassword.value.length >= 8)
+const isDifferentFromCurrent = computed(() => {
+  const current = requireCurrentPasswordInput.value ? currentPasswordInput.value : credentials.password
+  return Boolean(newPassword.value && (!current || newPassword.value !== current))
+})
 const passwordsMatch = computed(() => Boolean(newPassword.value && newPassword.value === confirmPassword.value))
 const passwordsMismatch = computed(() => Boolean(confirmPassword.value.length > 0 && newPassword.value !== confirmPassword.value))
-const canSubmitPasswordChange = computed(() => hasMinLength.value && passwordsMatch.value)
+const hasCurrentPassword = computed(() => Boolean(
+  requireCurrentPasswordInput.value ? currentPasswordInput.value : credentials.password
+))
+const canSubmitPasswordChange = computed(() => (
+  hasCurrentPassword.value && hasMinLength.value && isDifferentFromCurrent.value && passwordsMatch.value
+))
 
 const roleDisplay = computed(() => {
   const r = String(authenticatedUser.value?.rol || '').replace('ROLE_', '')
@@ -89,6 +132,7 @@ async function submitLogin() {
     storage.setItem('casa-cultura-user', JSON.stringify(session.user))
     otherStorage.removeItem('casa-cultura-token')
     otherStorage.removeItem('casa-cultura-user')
+    markSessionActivity(true)
 
     if (rememberSession.value) {
       localStorage.setItem('casa-cultura-username', credentials.nombreUsuario.trim())
@@ -97,8 +141,13 @@ async function submitLogin() {
     }
 
     authenticatedUser.value = session.user
+    try {
+      useTheme().initTheme(session.user?.nombreUsuario || session.user?.username)
+    } catch {}
     activeToken.value = session.token
-    mustChangePassword.value = Boolean(session.user?.debeCambiarPassword)
+    mustChangePassword.value = userMustChangePassword(session.user)
+    requireCurrentPasswordInput.value = false
+    currentPasswordInput.value = credentials.password
     successMessage.value = mustChangePassword.value
       ? ''
       : 'Sesión iniciada correctamente.'
@@ -114,8 +163,17 @@ async function submitLogin() {
 async function submitPasswordChange() {
   errorMessage.value = ''
   successMessage.value = ''
+  const currentPwd = requireCurrentPasswordInput.value ? currentPasswordInput.value : credentials.password
+  if (!currentPwd) {
+    errorMessage.value = 'Ingresa tu contraseña actual para confirmar tu identidad.'
+    return
+  }
   if (newPassword.value.length < 8) {
     errorMessage.value = 'La nueva contraseña debe tener al menos 8 caracteres.'
+    return
+  }
+  if (newPassword.value === currentPwd) {
+    errorMessage.value = 'La nueva contraseña debe ser diferente a la contraseña actual.'
     return
   }
   if (newPassword.value !== confirmPassword.value) {
@@ -125,8 +183,13 @@ async function submitPasswordChange() {
   isLoading.value = true
   try {
     const storage = rememberSession.value ? localStorage : sessionStorage
-    await changePassword(activeToken.value, credentials.password, newPassword.value)
-    authenticatedUser.value = { ...authenticatedUser.value, debeCambiarPassword: false }
+    await changePassword(activeToken.value, currentPwd, newPassword.value)
+    authenticatedUser.value = {
+      ...authenticatedUser.value,
+      debeCambiarPassword: false,
+      mustChangePassword: false,
+    }
+    mustChangePassword.value = false
     storage.setItem('casa-cultura-user', JSON.stringify(authenticatedUser.value))
     await navigateToRole(authenticatedUser.value)
   } catch (error) {
@@ -153,14 +216,14 @@ function clearSession() {
   authenticatedUser.value = null
   successMessage.value = ''
   mustChangePassword.value = false
+  requireCurrentPasswordInput.value = false
+  currentPasswordInput.value = ''
   newPassword.value = ''
   confirmPassword.value = ''
   credentials.password = ''
   activeToken.value = ''
-  localStorage.removeItem('casa-cultura-token')
-  localStorage.removeItem('casa-cultura-user')
-  sessionStorage.removeItem('casa-cultura-token')
-  sessionStorage.removeItem('casa-cultura-user')
+  clearStoredSession()
+  try { useTheme().applyTheme('default', null) } catch {}
 }
 </script>
 
@@ -172,7 +235,7 @@ function clearSession() {
         <header class="brand-header">
           <img
             class="brand-logo"
-            src="../../../assets/casacul.png"
+            src="../../../assets/logo-casa-cultura.png"
             alt="Casa de la Cultura de Tlaxiaco"
           />
         </header>
@@ -240,6 +303,24 @@ function clearSession() {
             </button>
           </form>
 
+          <div class="login-qr-kiosk-box">
+            <button
+              type="button"
+              class="btn-kiosk-scanner"
+              @click="router.push('/asistencia/escaner-qr')"
+              title="Abrir Escáner de Asistencia QR"
+            >
+              <div class="kiosk-icon-wrap">
+                <QrCode :size="18" />
+              </div>
+              <div class="kiosk-text">
+                <strong>Tomar Asistencia con QR</strong>
+                <small>Terminal de escaneo rápido de credenciales</small>
+              </div>
+              <ArrowRight :size="15" class="kiosk-arrow" />
+            </button>
+          </div>
+
           <div class="help-block">
             <span class="help-icon">
               <HelpCircle :size="14" />
@@ -279,6 +360,30 @@ function clearSession() {
           </p>
 
           <form @submit.prevent="submitPasswordChange" novalidate class="auth-form">
+            <!-- Field 0: Contraseña Actual (si recargó la página) -->
+            <div v-if="requireCurrentPasswordInput" class="field-group">
+              <label for="current-password">Contraseña Actual</label>
+              <div class="input-wrapper">
+                <Lock class="input-icon" :size="17" />
+                <input
+                  id="current-password"
+                  v-model="currentPasswordInput"
+                  :type="showCurrentPassword ? 'text' : 'password'"
+                  autocomplete="current-password"
+                  placeholder="Ingresa tu contraseña actual"
+                />
+                <button
+                  class="password-toggle"
+                  type="button"
+                  :aria-label="showCurrentPassword ? 'Ocultar contraseña' : 'Ver contraseña'"
+                  @click="showCurrentPassword = !showCurrentPassword"
+                >
+                  <EyeOff v-if="showCurrentPassword" :size="16" />
+                  <Eye v-else :size="16" />
+                </button>
+              </div>
+            </div>
+
             <!-- Field 1: Nueva Contraseña -->
             <div class="field-group">
               <label for="new-password">Nueva Contraseña</label>
@@ -334,6 +439,11 @@ function clearSession() {
                 <span v-else class="criteria-bullet"></span>
                 <span>Al menos 8 caracteres</span>
               </div>
+              <div class="criteria-item" :class="{ valid: isDifferentFromCurrent }">
+                <CheckCircle2 v-if="isDifferentFromCurrent" :size="14" class="criteria-icon success" />
+                <span v-else class="criteria-bullet"></span>
+                <span>Distinta a la contraseña actual</span>
+              </div>
               <div
                 class="criteria-item"
                 :class="{ valid: passwordsMatch, invalid: passwordsMismatch }"
@@ -368,7 +478,7 @@ function clearSession() {
 
         <!-- CARD 3: Success state fallback -->
         <div v-else class="auth-card success-card">
-          <div class="success-mark">✓</div>
+          <div class="success-mark" aria-hidden="true"><Check :size="26" :stroke-width="2.75" /></div>
           <h1>Sesión iniciada</h1>
           <p class="subtitle">{{ successMessage }}</p>
           <p class="user-summary">{{ authenticatedUser.nombreUsuario }}</p>
@@ -377,6 +487,8 @@ function clearSession() {
             <span>CERRAR SESIÓN</span>
           </button>
         </div>
+
+        <PwaInstallButton variant="login" />
 
         <footer class="security-note">
           <span class="shield-icon" aria-hidden="true">

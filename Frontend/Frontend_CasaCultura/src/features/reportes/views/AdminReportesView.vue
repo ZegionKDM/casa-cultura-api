@@ -160,7 +160,7 @@ onMounted(() => {
     <div class="page-title">
       <div class="title-with-icon">
         <div class="title-icon">
-          <BarChart3 :size="28" />
+          <BarChart3 :size="24" :stroke-width="2" />
         </div>
         <div>
           <h1>Reportes y Gráficas</h1>
@@ -245,7 +245,7 @@ onMounted(() => {
           <button
             class="primary-button btn-generate"
             :disabled="isReportLoading"
-            @click="fetchReport"
+            @click="fetchReport(true)"
           >
             <BarChart3 :size="16" />
             {{ isReportLoading ? 'Consultando...' : 'Actualizar Métricas' }}
@@ -681,5 +681,52 @@ onMounted(() => {
 .rate-badge-wrap {
   display: inline-flex;
   justify-content: flex-end;
+}
+
+:global([data-theme="dark"]) .special-card,
+:global([data-theme="dark"]) .metric-box,
+:global([data-theme="dark"]) .attendance-visual-bar-card,
+:global([data-theme="dark"]) .workshop-attendance-section,
+:global([data-theme="dark"]) .report-interactive-box {
+  background: #0f172a !important;
+  border-color: #1e293b !important;
+  color: #f1f5f9 !important;
+}
+
+:global([data-theme="dark"]) .special-card h3,
+:global([data-theme="dark"]) .metric-box span,
+:global([data-theme="dark"]) .report-box-header p,
+:global([data-theme="dark"]) .section-title-row p,
+:global([data-theme="dark"]) .leg-item {
+  color: #94a3b8 !important;
+}
+
+:global([data-theme="dark"]) .special-card .card-amount,
+:global([data-theme="dark"]) .metric-box strong,
+:global([data-theme="dark"]) .report-box-header h3,
+:global([data-theme="dark"]) .section-title-row h3,
+:global([data-theme="dark"]) .bar-title-row h4 {
+  color: #f8fafc !important;
+}
+
+:global([data-theme="dark"]) .special-card button {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  color: #cbd5e1 !important;
+}
+
+:global([data-theme="dark"]) .special-card button:hover {
+  background: #4f46e5 !important;
+  color: #ffffff !important;
+}
+
+:global([data-theme="dark"]) .date-field input {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  color: #f8fafc !important;
+}
+
+:global([data-theme="dark"]) .date-field label {
+  color: #94a3b8 !important;
 }
 </style>

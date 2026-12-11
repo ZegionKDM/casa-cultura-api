@@ -3,7 +3,8 @@ import { ref } from 'vue'
 import {
   MoreVertical,
   KeyRound,
-  Trash2
+  Trash2,
+  Pencil
 } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -13,7 +14,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['change-password', 'deactivate'])
+const emit = defineEmits(['change-password', 'deactivate', 'edit'])
 
 const activeActionMenu = ref(null)
 
@@ -89,6 +90,10 @@ function toggleActionMenu(id) {
               v-if="activeActionMenu === item.id"
               class="row-menu"
             >
+              <button @click="emit('edit', item); activeActionMenu = null">
+                <Pencil :size="15" /> Editar Usuario
+              </button>
+
               <button @click="emit('change-password', item); activeActionMenu = null">
                 <KeyRound :size="15" /> Cambiar Contraseña
               </button>

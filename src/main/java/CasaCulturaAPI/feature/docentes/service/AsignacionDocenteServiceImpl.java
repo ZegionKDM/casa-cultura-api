@@ -12,13 +12,6 @@ import CasaCulturaAPI.feature.catalogo.repository.*;
 import CasaCulturaAPI.feature.docentes.repository.*;
 import CasaCulturaAPI.feature.inscripciones.repository.*;
 import CasaCulturaAPI.feature.pagos.repository.*;
-import CasaCulturaAPI.feature.alumnos.repository.*;
-import CasaCulturaAPI.feature.asistencias.repository.*;
-import CasaCulturaAPI.feature.auth.repository.*;
-import CasaCulturaAPI.feature.catalogo.repository.*;
-import CasaCulturaAPI.feature.docentes.repository.*;
-import CasaCulturaAPI.feature.inscripciones.repository.*;
-import CasaCulturaAPI.feature.pagos.repository.*;
 import CasaCulturaAPI.feature.docentes.service.AsignacionDocenteService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -34,6 +27,7 @@ public class AsignacionDocenteServiceImpl implements AsignacionDocenteService {
     private final DocenteRepository docenteRepository;
     private final GrupoRepository grupoRepository;
     private final UsuarioRepository usuarioRepository;
+    private final HorarioRepository horarioRepository;
 
     @Override
     @Transactional
@@ -45,6 +39,47 @@ public class AsignacionDocenteServiceImpl implements AsignacionDocenteService {
                 .orElseThrow(() -> new ResourceNotFoundException("Docente no encontrado."));
         Grupo grupo = grupoRepository.findById(request.getGrupoId())
                 .orElseThrow(() -> new ResourceNotFoundException("Grupo no encontrado."));
+
+        // Validar que el mismo docente no tenga clases simultáneas en otro grupo
+        List<Horario> horariosGrupo = horarioRepository.findByGrupoId(grupo.getId());
+        if (!horariosGrupo.isEmpty()) {
+            LocalDate reqInicio = request.getFechaInicio();
+            LocalDate reqFin = request.getFechaFin();
+            List<AsignacionDocente> asignacionesDocente = repository.findByDocenteOrderByFechaInicioDesc(docente);
+            List<Grupo> otrosGrupos = asignacionesDocente.stream()
+                    .filter(a -> !a.getGrupo().getId().equals(grupo.getId()))
+                    .filter(a -> {
+                        boolean startsBeforeOtherEnds = a.getFechaFin() == null || !reqInicio.isAfter(a.getFechaFin());
+                        boolean endsAfterOtherStarts = reqFin == null || !reqFin.isBefore(a.getFechaInicio());
+                        return startsBeforeOtherEnds && endsAfterOtherStarts;
+                    })
+                    .map(AsignacionDocente::getGrupo)
+                    .distinct()
+                    .toList();
+
+            if (!otrosGrupos.isEmpty()) {
+                List<Horario> horariosOtros = horarioRepository.findByGrupoIn(otrosGrupos);
+                for (Horario hG : horariosGrupo) {
+                    for (Horario hO : horariosOtros) {
+                        if (hG.getDia().equals(hO.getDia()) &&
+                                hG.getHoraInicio().isBefore(hO.getHoraFin()) &&
+                                hG.getHoraFin().isAfter(hO.getHoraInicio())) {
+                            String docenteNombre = (docente.getPersona() != null)
+                                    ? (docente.getPersona().getNombre() + " " + (docente.getPersona().getApellidoPaterno() != null ? docente.getPersona().getApellidoPaterno() : "")).trim()
+                                    : "el docente";
+                            throw new IllegalArgumentException(String.format(
+                                    "Conflicto de horario: El docente %s ya tiene una clase programada el día %s de %s a %s en el grupo '%s'. Un mismo docente no puede dar clases en la misma hora.",
+                                    docenteNombre,
+                                    hO.getDia(),
+                                    hO.getHoraInicio(),
+                                    hO.getHoraFin(),
+                                    hO.getGrupo() != null ? hO.getGrupo().getNombreGrupo() : "otro grupo"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
 
         List<AsignacionDocente> actuales = repository.findByGrupoOrderByFechaInicioDesc(grupo);
         actuales.stream()
@@ -60,8 +95,12 @@ public class AsignacionDocenteServiceImpl implements AsignacionDocenteService {
                     }
                 });
 
-        return toResponse(repository.save(AsignacionDocente.builder().docente(docente).grupo(grupo)
-                .fechaInicio(request.getFechaInicio()).fechaFin(request.getFechaFin()).build()));
+        return toResponse(repository.save(AsignacionDocente.builder()
+                .docente(docente)
+                .grupo(grupo)
+                .fechaInicio(request.getFechaInicio())
+                .fechaFin(request.getFechaFin())
+                .build()));
     }
 
     @Override

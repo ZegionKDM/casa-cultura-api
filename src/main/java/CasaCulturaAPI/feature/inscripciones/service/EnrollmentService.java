@@ -22,9 +22,14 @@ import java.util.List;
 
 public interface EnrollmentService {
     InscripcionResponse inscribir(InscripcionRequest request);
+    List<InscripcionResponse> inscribirBatch(InscripcionBatchRequest request);
     List<InscripcionResponse> listarInscripciones();
     InscripcionResponse darDeBaja(Long id);
+    void eliminarInscripcion(Long id);
+    String calcularSiguienteFolioPago();
     PagoResponse registrarPago(PagoRequest request);
     List<PagoResponse> listarPagos();
     PagoResponse actualizarEstadoPago(Long id, CasaCulturaAPI.shared.entity.EstadoPago estado);
+    PagoResponse actualizarPago(Long id, PagoRequest request);
+    void eliminarPago(Long id);
 }

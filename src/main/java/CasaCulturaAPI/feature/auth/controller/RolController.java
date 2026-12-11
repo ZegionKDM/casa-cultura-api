@@ -6,7 +6,6 @@ import CasaCulturaAPI.feature.auth.service.RolService;
 import CasaCulturaAPI.util.Constants;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -20,21 +19,13 @@ public class RolController {
 
     @PostMapping
     @PreAuthorize("hasRole('SUPER_ADMIN')")
-    public ResponseEntity<ApiResponse<?>> crear(
-            @Valid @RequestBody RolRequest request){
-
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new ApiResponse<>(
-                        true,
-                        "Rol creado correctamente.",
-                        service.crear(request)
-                ));
+    public ResponseEntity<ApiResponse<?>> crear(@Valid @RequestBody RolRequest request) {
+        throw new IllegalArgumentException("Los roles del sistema son persistentes y no se pueden crear.");
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
-    public ResponseEntity<ApiResponse<?>> listar(){
-
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> listar() {
         return ResponseEntity.ok(
                 new ApiResponse<>(
                         true,
@@ -45,9 +36,8 @@ public class RolController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
-    public ResponseEntity<ApiResponse<?>> obtener(@PathVariable Long id){
-
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> obtener(@PathVariable Long id) {
         return ResponseEntity.ok(
                 new ApiResponse<>(
                         true,
@@ -61,31 +51,14 @@ public class RolController {
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<?>> actualizar(
             @PathVariable Long id,
-            @Valid @RequestBody RolRequest request){
-
-        return ResponseEntity.ok(
-                new ApiResponse<>(
-                        true,
-                        "Rol actualizado.",
-                        service.actualizar(id,request)
-                )
-        );
+            @Valid @RequestBody RolRequest request) {
+        throw new IllegalArgumentException("Los roles del sistema son persistentes y no se pueden modificar.");
     }
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
-    public ResponseEntity<ApiResponse<?>> eliminar(
-            @PathVariable Long id){
-
-        service.eliminar(id);
-
-        return ResponseEntity.ok(
-                new ApiResponse<>(
-                        true,
-                        "Rol eliminado.",
-                        null
-                )
-        );
+    public ResponseEntity<ApiResponse<?>> eliminar(@PathVariable Long id) {
+        throw new IllegalArgumentException("Los roles del sistema son persistentes y no se pueden eliminar.");
     }
 
 }

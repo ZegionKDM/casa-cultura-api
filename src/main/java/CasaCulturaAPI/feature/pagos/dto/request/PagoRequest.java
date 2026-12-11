@@ -16,4 +16,6 @@ public class PagoRequest {
     private LocalDate fechaPago;
     @NotNull private EstadoPago estado;
     private Double monto;
+    private String metodoPago;
+    private String referencia;
 }

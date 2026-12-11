@@ -15,4 +15,5 @@ public interface AlumnoService {
     AlumnoResponse actualizar(Long id, AlumnoRequest request);
     void desactivar(Long id);
     String actualizarFoto(Long id, org.springframework.web.multipart.MultipartFile archivo);
+    String calcularSiguienteMatricula();
 }

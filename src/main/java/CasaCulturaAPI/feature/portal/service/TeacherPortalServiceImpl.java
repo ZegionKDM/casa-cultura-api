@@ -339,6 +339,7 @@ public class TeacherPortalServiceImpl implements TeacherPortalService {
                 .direccion(p.getDireccion())
                 .correo(p.getCorreo())
                 .fotoUrl(p.getFotoUrl())
+                .codigo(d.getCodigo() != null && !d.getCodigo().isBlank() ? d.getCodigo() : String.format("DOC-%03d", d.getId()))
                 .especialidad(d.getEspecialidad())
                 .estado(d.getEstado())
                 .build();

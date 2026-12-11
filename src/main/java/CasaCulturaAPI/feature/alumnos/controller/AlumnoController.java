@@ -1,6 +1,8 @@
 package CasaCulturaAPI.feature.alumnos.controller;
 
 import CasaCulturaAPI.feature.alumnos.dto.request.AlumnoRequest;
+import CasaCulturaAPI.feature.auth.dto.request.CrearUsuarioDirectoRequest;
+import CasaCulturaAPI.feature.auth.service.UsuarioAccountService;
 import CasaCulturaAPI.shared.dto.ApiResponse;
 import CasaCulturaAPI.feature.alumnos.service.AlumnoService;
 import CasaCulturaAPI.util.Constants;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class AlumnoController {
     private final AlumnoService service;
+    private final UsuarioAccountService usuarioAccountService;
 
     @PostMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
@@ -29,6 +32,20 @@ public class AlumnoController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
     public ResponseEntity<ApiResponse<?>> listar() {
         return ResponseEntity.ok(new ApiResponse<>(true, "Consulta realizada correctamente.", service.listar()));
+    }
+
+    @GetMapping("/siguiente-matricula")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> obtenerSiguienteMatricula() {
+        return ResponseEntity.ok(new ApiResponse<>(true, "Siguiente matrícula disponible calculada correctamente.",
+                java.util.Map.of("matricula", service.calcularSiguienteMatricula())));
+    }
+
+    @GetMapping("/sin-usuario")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> listarSinUsuario() {
+        return ResponseEntity.ok(new ApiResponse<>(true, "Alumnos sin usuario obtenidos correctamente.",
+                usuarioAccountService.listarPersonasSinUsuario().get("alumnos")));
     }
 
     @GetMapping("/mis-grupos")
@@ -50,6 +67,16 @@ public class AlumnoController {
     public ResponseEntity<ApiResponse<?>> generarCredencial(@PathVariable Long id) {
         return ResponseEntity.ok(new ApiResponse<>(true, "Credencial digital generada.",
                 service.regenerarCredential(id)));
+    }
+
+    @PostMapping("/{id}/usuario")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'SUPERVISOR')")
+    public ResponseEntity<ApiResponse<?>> crearUsuario(
+            @PathVariable Long id,
+            @RequestBody(required = false) CrearUsuarioDirectoRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(new ApiResponse<>(true, "Usuario de alumno creado exitosamente.",
+                        usuarioAccountService.crearUsuarioParaAlumno(id, request)));
     }
 
     @GetMapping("/{id}")

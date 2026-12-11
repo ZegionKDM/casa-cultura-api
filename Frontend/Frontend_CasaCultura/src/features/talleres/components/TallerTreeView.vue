@@ -124,11 +124,11 @@ function formatTime(t) {
               </span>
             </div>
             <div class="course-meta-tags">
-              <span class="meta-tag">
+              <span class="course-meta-tag meta-tag">
                 <strong>{{ course.totalGrupos }}</strong> {{ course.totalGrupos === 1 ? 'Grupo' : 'Grupos' }}
               </span>
               <span class="meta-bullet">•</span>
-              <span class="meta-tag">
+              <span class="course-meta-tag meta-tag">
                 <strong>{{ course.totalAlumnos }}</strong> {{ course.totalAlumnos === 1 ? 'Alumno inscrito' : 'Alumnos inscritos' }}
               </span>
             </div>
@@ -140,20 +140,21 @@ function formatTime(t) {
           @click.stop
         >
           <button
+            class="modify-workshop-btn"
+            title="Modificar todas las características del taller (nombre, ciclo, fechas)"
+            @click="emit('edit-course', course)"
+          >
+            <Pencil :size="14" />
+            <span>Modificar Taller</span>
+          </button>
+
+          <button
             class="primary-action-btn"
             title="Agregar un nuevo grupo a este taller"
             @click="emit('add-group', course)"
           >
             <Plus :size="15" />
             + Agregar Grupo
-          </button>
-
-          <button
-            class="icon-action-btn"
-            title="Editar nombre del taller"
-            @click="emit('edit-course', course)"
-          >
-            <Pencil :size="15" />
           </button>
 
           <button
@@ -305,3 +306,60 @@ function formatTime(t) {
     <p>Intenta con otro término de búsqueda o crea tu primer taller cultural.</p>
   </div>
 </template>
+
+<style scoped>
+.course-meta-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.course-meta-tags .course-meta-tag,
+.course-meta-tags .meta-tag {
+  font-size: 12px;
+  color: #475569 !important;
+  font-weight: 500;
+}
+
+.course-meta-tags .course-meta-tag strong,
+.course-meta-tags .meta-tag strong {
+  color: #0f172a !important;
+  font-weight: 700;
+}
+
+.course-meta-tags .meta-bullet {
+  color: #64748b !important;
+  font-size: 12px;
+}
+
+/* Modo Oscuro */
+:global([data-theme="dark"]) .course-meta-tags .course-meta-tag,
+:global([data-theme="dark"]) .course-meta-tags .meta-tag {
+  color: #94a3b8 !important;
+}
+
+:global([data-theme="dark"]) .course-meta-tags .course-meta-tag strong,
+:global([data-theme="dark"]) .course-meta-tags .meta-tag strong {
+  color: #f8fafc !important;
+}
+
+:global([data-theme="dark"]) .course-meta-tags .meta-bullet {
+  color: #64748b !important;
+}
+
+/* Modo Salmón */
+:global([data-theme="salmon"]) .course-meta-tags .course-meta-tag,
+:global([data-theme="salmon"]) .course-meta-tags .meta-tag {
+  color: #475569 !important;
+}
+
+:global([data-theme="salmon"]) .course-meta-tags .course-meta-tag strong,
+:global([data-theme="salmon"]) .course-meta-tags .meta-tag strong {
+  color: #1e293b !important;
+}
+
+:global([data-theme="salmon"]) .course-meta-tags .meta-bullet {
+  color: #94a3b8 !important;
+}
+</style>

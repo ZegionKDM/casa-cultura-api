@@ -13,6 +13,7 @@ public class UsuarioResponse {
     private String nombreUsuario;
     private EstadoRegistro estado;
     private Boolean debeCambiarPassword;
+    private Boolean mustChangePassword;
 
     private String nombre;
     private String apellidoPaterno;

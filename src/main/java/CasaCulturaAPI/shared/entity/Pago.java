@@ -23,4 +23,8 @@ public class Pago extends BaseEntity {
     @Column(nullable = false, length = 20)
     private EstadoPago estado;
     private Double monto;
+    @Column(name = "metodo_pago", length = 60)
+    private String metodoPago;
+    @Column(name = "referencia", length = 80)
+    private String referencia;
 }

@@ -109,7 +109,7 @@ function goToPayments() {
     <div class="page-title">
       <div class="title-with-icon">
         <div class="title-icon">
-          <BarChart3 :size="28" />
+          <BarChart3 :size="24" :stroke-width="2" />
         </div>
         <div>
           <h1>Monetización y Finanzas</h1>

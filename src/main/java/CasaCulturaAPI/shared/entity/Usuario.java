@@ -28,5 +28,5 @@ public class Usuario extends BaseEntity {
 
     @Column(name = "debe_cambiar_password", nullable = false)
     @Builder.Default
-    private Boolean debeCambiarPassword = false;
+    private Boolean debeCambiarPassword = true;
 }

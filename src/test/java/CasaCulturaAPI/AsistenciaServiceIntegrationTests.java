@@ -71,6 +71,40 @@ class AsistenciaServiceIntegrationTests {
     }
 
     @Test
+    void qrRegistrationWithMatriculaFindsStudentEvenWhenHashWasDifferent() {
+        LocalDate today = LocalDate.now();
+        LocalTime now = LocalTime.now();
+        String matricula = "ALU-" + (System.nanoTime() % 100000);
+        // Student created with random UUID hash in qrCredentialHash (like the old AlumnoServiceImpl)
+        Persona persona = personaRepository.save(Persona.builder()
+                .nombre("Juan").apellidoPaterno("Alumno").build());
+        Alumno alumno = alumnoRepository.save(Alumno.builder()
+                .persona(persona)
+                .matricula(matricula)
+                .qrCredentialHash(CasaCulturaAPI.util.CredentialHash.sha256("OLD-RANDOM-UUID-" + System.nanoTime()))
+                .build());
+
+        Grupo grupo = createGroup("MATRICULA-GROUP-" + System.nanoTime());
+        Horario horario = horarioRepository.save(Horario.builder()
+                .grupo(grupo)
+                .dia(today.getDayOfWeek())
+                .horaInicio(now.minusMinutes(5))
+                .horaFin(now.plusMinutes(20))
+                .build());
+        inscripcionRepository.save(Inscripcion.builder()
+                .alumno(alumno).grupo(grupo).build());
+
+        // Scan uses MATRICULA directly (as generated in StudentPortalView)
+        AsistenciaQrRequest request = new AsistenciaQrRequest();
+        request.setCredential(matricula);
+        AsistenciaResponse response = asistenciaService.registrarPorQr(request);
+
+        assertNotNull(response);
+        assertEquals(matricula, response.getMatricula());
+        assertEquals(EstadoAsistencia.PRESENTE, response.getEstado());
+    }
+
+    @Test
     void completedScheduleGeneratesAbsence() {
         LocalDate today = LocalDate.now();
         LocalTime now = LocalTime.now();

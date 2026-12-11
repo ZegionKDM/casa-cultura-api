@@ -9,7 +9,33 @@ spring:
   jpa:
     database-platform: org.hibernate.dialect.H2Dialect
     open-in-view: false
+  mail:
+    host: localhost
+    port: 2525
+    username: ""
+    password: ""
+    properties:
+      mail:
+        smtp:
+          auth: false
+          starttls:
+            enable: false
 security:
   jwt:
     secret: test-secret-for-jwt-authentication-at-least-32
-    expiration-ms: 3600000
+    expiration-ms: 7200000
+  rate-limit:
+    enabled: false
+    login-per-minute: 10
+    ai-per-minute: 15
+    api-per-minute: 120
+initial-admin:
+  username: ""
+  password: ""
+ai:
+  llm:
+    base-url: http://localhost:11434
+    model: gemma4:e2b
+    timeout-seconds: 10
+    temperature: 0.15
+    max-history-messages: 8

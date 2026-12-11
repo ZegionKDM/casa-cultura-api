@@ -45,7 +45,7 @@ function handleSubmit() {
 </script>
 
 <template>
-  <div v-if="show" class="modal-backdrop" @click.self="emit('close')">
+  <div v-if="show" class="modal-backdrop" @mousedown="onBackdropMouseDown" @mouseup="onBackdropMouseUp">
     <div class="modal-card">
       <div class="modal-header">
         <div class="header-title">
@@ -110,13 +110,13 @@ function handleSubmit() {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(4px);
+  background-color: rgba(15, 23, 42, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 1100;
   padding: 16px;
+  overscroll-behavior: contain;
 }
 
 .modal-card {
@@ -163,7 +163,7 @@ function handleSubmit() {
   justify-content: center;
   padding: 6px;
   border-radius: 8px;
-  transition: all 0.2s;
+  transition: opacity 150ms ease-out, transform 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
 }
 
 .close-btn:hover {
@@ -236,7 +236,7 @@ function handleSubmit() {
   font-weight: 600;
   font-size: 13px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: opacity 150ms ease-out, transform 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
 }
 
 .cancel-button:hover:not(:disabled) {

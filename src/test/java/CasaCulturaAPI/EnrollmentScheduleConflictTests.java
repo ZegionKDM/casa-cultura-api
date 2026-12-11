@@ -201,12 +201,13 @@ class EnrollmentScheduleConflictTests {
     }
 
     private Alumno createStudent(String matricula) {
+        String safeMatricula = matricula.length() > 30 ? matricula.substring(0, 30) : matricula;
         Persona persona = personaRepository.save(Persona.builder()
                 .nombre("Alumno").apellidoPaterno("Prueba").correo("test@tlaxiaco.gob.mx").build());
         return alumnoRepository.save(Alumno.builder()
                 .persona(persona)
-                .matricula(matricula)
-                .qrCredentialHash(CasaCulturaAPI.util.CredentialHash.sha256(matricula))
+                .matricula(safeMatricula)
+                .qrCredentialHash(CasaCulturaAPI.util.CredentialHash.sha256(safeMatricula))
                 .build());
     }
 

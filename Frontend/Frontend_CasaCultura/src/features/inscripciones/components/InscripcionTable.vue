@@ -2,7 +2,10 @@
 import { ref } from 'vue'
 import {
   MoreVertical,
-  Trash2
+  Trash2,
+  UserMinus,
+  BookOpen,
+  Users
 } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -12,7 +15,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['deactivate'])
+const emit = defineEmits(['deactivate', 'delete'])
 
 const activeActionMenu = ref(null)
 
@@ -27,7 +30,7 @@ function toggleActionMenu(id) {
       <thead>
         <tr>
           <th>Alumno</th>
-          <th>Grupo Asignado</th>
+          <th>Dónde está inscrito (Grupo y Taller)</th>
           <th>Fecha Inscripción</th>
           <th>Estado</th>
           <th style="text-align: right; padding-right: 20px;">Acciones</th>
@@ -58,8 +61,24 @@ function toggleActionMenu(id) {
           </td>
 
           <td>
-            <strong>{{ item.grupo || 'Grupo Cultural' }}</strong>
-            <span v-if="item.taller" class="cell-sub-block">{{ item.taller }}</span>
+            <div class="enrollment-location-card">
+              <div class="enrollment-narrative">
+                <span class="narrative-prefix">Está en:</span>
+                <span class="group-name-highlight">{{ item.grupo || 'Grupo' }}</span>
+                <span class="narrative-connector">de</span>
+                <span class="taller-name-highlight">{{ item.taller || 'Taller Cultural' }}</span>
+              </div>
+              <div class="enrollment-badges-row">
+                <span class="pill-badge workshop-pill">
+                  <BookOpen :size="12" />
+                  {{ item.taller || 'Taller Cultural' }}
+                </span>
+                <span class="pill-badge group-pill">
+                  <Users :size="12" />
+                  {{ item.grupo || 'Grupo' }}
+                </span>
+              </div>
+            </div>
           </td>
 
           <td>{{ item.fechaInscripcion || '-' }}</td>
@@ -89,12 +108,23 @@ function toggleActionMenu(id) {
               v-if="activeActionMenu === item.id"
               class="row-menu"
             >
+              <!-- Option: Dar de baja (Only available if status is ACTIVA) -->
               <button
                 v-if="item.estado === 'ACTIVA' || !item.estado"
-                class="delete-opt"
+                type="button"
+                class="action-opt-item"
                 @click="emit('deactivate', item.id); activeActionMenu = null"
               >
-                <Trash2 :size="15" /> Dar de baja inscripción
+                <UserMinus :size="15" /> Dar de baja
+              </button>
+
+              <!-- Option: Eliminar inscripción (Always available, and if BAJA, it's the only option) -->
+              <button
+                type="button"
+                class="delete-opt"
+                @click="emit('delete', item); activeActionMenu = null"
+              >
+                <Trash2 :size="15" /> Eliminar inscripción
               </button>
             </div>
           </td>
@@ -109,3 +139,93 @@ function toggleActionMenu(id) {
     </table>
   </div>
 </template>
+
+<style scoped>
+.enrollment-location-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.enrollment-narrative {
+  font-size: 13.5px;
+  color: #1e293b;
+  line-height: 1.4;
+}
+
+.narrative-prefix {
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 500;
+  margin-right: 4px;
+}
+
+.group-name-highlight {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.narrative-connector {
+  font-size: 12px;
+  color: #64748b;
+  margin: 0 4px;
+  font-style: italic;
+}
+
+.taller-name-highlight {
+  font-weight: 700;
+  color: #4051a3;
+}
+
+.enrollment-badges-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
+.pill-badge.workshop-pill {
+  background: #eef2ff;
+  color: #4338ca;
+  border: 1px solid #c7d2fe;
+}
+
+.pill-badge.group-pill {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #e2e8f0;
+}
+
+.action-opt-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: #475569;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: all 0.15s ease;
+  text-align: left;
+}
+
+.action-opt-item:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+</style>

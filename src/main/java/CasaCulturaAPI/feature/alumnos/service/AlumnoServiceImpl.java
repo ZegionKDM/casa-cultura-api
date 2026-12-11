@@ -1,37 +1,33 @@
 package CasaCulturaAPI.feature.alumnos.service;
 
 import CasaCulturaAPI.feature.alumnos.dto.request.AlumnoRequest;
-import CasaCulturaAPI.shared.dto.*;
-import CasaCulturaAPI.feature.alumnos.dto.response.*;
-import CasaCulturaAPI.feature.asistencias.dto.response.*;
-import CasaCulturaAPI.feature.auth.dto.response.*;
-import CasaCulturaAPI.feature.catalogo.dto.response.*;
-import CasaCulturaAPI.feature.docentes.dto.response.*;
-import CasaCulturaAPI.feature.inscripciones.dto.response.*;
-import CasaCulturaAPI.feature.pagos.dto.response.*;
-import CasaCulturaAPI.feature.portal.dto.response.*;
-import CasaCulturaAPI.feature.reportes.dto.response.*;
-import CasaCulturaAPI.shared.entity.*;
-import CasaCulturaAPI.exception.ResourceNotFoundException;
+import CasaCulturaAPI.feature.alumnos.dto.response.AlumnoCredentialResponse;
+import CasaCulturaAPI.feature.alumnos.dto.response.AlumnoResponse;
 import CasaCulturaAPI.feature.alumnos.repository.AlumnoRepository;
 import CasaCulturaAPI.feature.docentes.repository.AsignacionDocenteRepository;
-import CasaCulturaAPI.feature.inscripciones.repository.InscripcionRepository;
-import CasaCulturaAPI.shared.repository.PersonaRepository;
-import CasaCulturaAPI.feature.docentes.repository.DocenteRepository;
 import CasaCulturaAPI.feature.auth.repository.UsuarioRepository;
-import CasaCulturaAPI.feature.alumnos.service.AlumnoService;
+import CasaCulturaAPI.feature.docentes.repository.DocenteRepository;
+import CasaCulturaAPI.feature.inscripciones.repository.InscripcionRepository;
+import CasaCulturaAPI.shared.entity.*;
+import CasaCulturaAPI.exception.ResourceNotFoundException;
+import CasaCulturaAPI.shared.repository.PersonaRepository;
 import CasaCulturaAPI.util.CredentialHash;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
 public class AlumnoServiceImpl implements AlumnoService {
+    private static final Pattern MATRICULA_PATTERN = Pattern.compile("^ALU-(\\d{4})-(\\d+)$", Pattern.CASE_INSENSITIVE);
+
     private final AlumnoRepository alumnoRepository;
     private final PersonaRepository personaRepository;
     private final AsignacionDocenteRepository asignacionRepository;
@@ -41,11 +37,51 @@ public class AlumnoServiceImpl implements AlumnoService {
     private final CasaCulturaAPI.shared.service.FileStorageService fileStorageService;
 
     @Override
+    @Transactional(readOnly = true)
+    public String calcularSiguienteMatricula() {
+        int currentYear = LocalDate.now().getYear();
+        long maxSeq = 0;
+        for (Alumno existing : alumnoRepository.findAll()) {
+            String mat = existing.getMatricula();
+            if (mat == null || mat.isBlank()) {
+                continue;
+            }
+            Matcher matcher = MATRICULA_PATTERN.matcher(mat.trim());
+            if (matcher.matches()) {
+                try {
+                    int year = Integer.parseInt(matcher.group(1));
+                    if (year == currentYear) {
+                        long seq = Long.parseLong(matcher.group(2));
+                        if (seq > maxSeq) {
+                            maxSeq = seq;
+                        }
+                    }
+                } catch (NumberFormatException ignored) {
+                    // Ignorar matrículas con formato numérico atípico
+                }
+            }
+        }
+        long nextSeq = maxSeq + 1;
+        String candidate = String.format("ALU-%d-%04d", currentYear, nextSeq);
+        while (alumnoRepository.existsByMatriculaIgnoreCase(candidate)) {
+            nextSeq++;
+            candidate = String.format("ALU-%d-%04d", currentYear, nextSeq);
+        }
+        return candidate;
+    }
+
+    @Override
     @Transactional
     public AlumnoCredentialResponse crear(AlumnoRequest request) {
-        if (alumnoRepository.existsByMatriculaIgnoreCase(request.getMatricula())) {
+        String matricula = request.getMatricula();
+        if (matricula == null || matricula.isBlank()) {
+            matricula = calcularSiguienteMatricula();
+        } else if (alumnoRepository.existsByMatriculaIgnoreCase(matricula.trim())) {
             throw new IllegalArgumentException("La matrícula ya existe.");
+        } else {
+            matricula = matricula.trim();
         }
+
         Persona persona = personaRepository.save(Persona.builder()
                 .nombre(request.getNombre())
                 .apellidoPaterno(request.getApellidoPaterno())
@@ -59,7 +95,7 @@ public class AlumnoServiceImpl implements AlumnoService {
         String credential = UUID.randomUUID().toString();
         Alumno alumno = alumnoRepository.save(Alumno.builder()
                 .persona(persona)
-                .matricula(request.getMatricula())
+                .matricula(matricula)
                 .qrCredentialHash(CredentialHash.sha256(credential))
                 .build());
         return AlumnoCredentialResponse.builder()
@@ -122,10 +158,11 @@ public class AlumnoServiceImpl implements AlumnoService {
     @Transactional
     public AlumnoResponse actualizar(Long id, AlumnoRequest request) {
         Alumno alumno = find(id);
-        if (!alumno.getMatricula().equalsIgnoreCase(request.getMatricula())
-                && alumnoRepository.existsByMatriculaIgnoreCase(request.getMatricula())) {
-            throw new IllegalArgumentException("La matrícula ya existe.");
+        // La matrícula es inmutable: no se permite modificar una vez asignada
+        if (alumno.getMatricula() == null || alumno.getMatricula().isBlank()) {
+            alumno.setMatricula(calcularSiguienteMatricula());
         }
+
         Persona persona = alumno.getPersona();
         persona.setNombre(request.getNombre());
         persona.setApellidoPaterno(request.getApellidoPaterno());
@@ -135,7 +172,6 @@ public class AlumnoServiceImpl implements AlumnoService {
         persona.setDireccion(request.getDireccion());
         persona.setCorreo(request.getCorreo());
         persona.setFotoUrl(request.getFotoUrl());
-        alumno.setMatricula(request.getMatricula());
         personaRepository.save(persona);
         return toResponse(alumnoRepository.save(alumno));
     }
@@ -150,7 +186,7 @@ public class AlumnoServiceImpl implements AlumnoService {
 
     @Override
     @Transactional
-    public String actualizarFoto(Long id, org.springframework.web.multipart.MultipartFile archivo) {
+    public String actualizarFoto(Long id, MultipartFile archivo) {
         Alumno alumno = find(id);
         Persona persona = alumno.getPersona();
         String fotoAnterior = persona.getFotoUrl();
@@ -167,7 +203,7 @@ public class AlumnoServiceImpl implements AlumnoService {
 
     private Alumno find(Long id) {
         return alumnoRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Alumno no encontrado."));
+                .orElseThrow(() -> new ResourceNotFoundException("Alumno no encontrado con ID: " + id));
     }
 
     private AlumnoResponse toResponse(Alumno alumno) {
@@ -184,7 +220,7 @@ public class AlumnoServiceImpl implements AlumnoService {
                 .correo(persona.getCorreo())
                 .fotoUrl(persona.getFotoUrl())
                 .matricula(alumno.getMatricula())
-                .estado(alumno.getEstado())
+                .estado(alumno.getEstado() != null ? alumno.getEstado() : EstadoRegistro.ACTIVO)
                 .build();
     }
 }

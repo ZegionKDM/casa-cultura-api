@@ -5,6 +5,9 @@ import lombok.Data;
 
 @Data
 public class DocenteRequest {
+    @Size(max = 30, message = "La identificación / código docente no debe superar 30 caracteres")
+    private String codigo;
+
     @NotBlank(message = "El nombre es obligatorio")
     @Size(max = 80, message = "El nombre no debe superar 80 caracteres")
     private String nombre;

@@ -1,9 +1,55 @@
 @import './base.css';
 
+/* ==========================================================================
+   SISTEMA TIPOGRÁFICO GLOBAL Y ENCABEZADO ESTÁNDAR DE MÓDULO
+   Fuente única, escala uniforme y tokens de tema para los 4 roles
+   ========================================================================== */
 :root {
-  font-family: Arial, Helvetica, sans-serif;
-  color: #282528;
-  background: #fcf7f8;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Áreas seguras para dispositivos móviles y modo PWA standalone */
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-right: env(safe-area-inset-right, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-left: env(safe-area-inset-left, 0px);
+
+  /* Escala tipográfica unificada */
+  --navbar-title-size: 17px;
+  --navbar-title-weight: 700;
+  --navbar-sub-size: 11.5px;
+  --navbar-sub-weight: 500;
+
+  --page-title-size: 24px;
+  --page-title-weight: 700;
+  --page-title-line-height: 1.25;
+  --page-title-tracking: -0.02em;
+
+  --page-subtitle-size: 13.5px;
+  --page-subtitle-weight: 400;
+  --page-subtitle-line-height: 1.4;
+
+  --card-title-size: 16px;
+  --card-title-weight: 700;
+
+  --table-th-size: 11.5px;
+  --table-th-weight: 700;
+
+  --label-size: 12.5px;
+  --label-weight: 600;
+
+  --btn-font-size: 13px;
+  --btn-font-weight: 600;
+
+  /* Dimensiones estrictas del recuadro de icono en encabezados de módulo */
+  --module-icon-box-size: 48px;
+  --module-icon-radius: 12px;
+  --module-icon-svg-size: 24px;
+  --module-icon-stroke: 2;
+
+  font-family: var(--font-sans);
+  color: var(--text-primary, #0f172a);
+  background: var(--app-bg, #f5f6fa);
 }
 
 html,
@@ -11,9 +57,156 @@ body,
 #app {
   min-width: 320px;
   min-height: 100vh;
+  min-height: 100dvh;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
   margin: 0;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary, #0f172a);
+  background: var(--app-bg, #f5f6fa);
+}
+
+@media (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+  }
 }
 
 body {
   display: block;
+}
+
+/* Herencia tipográfica estricta en toda la aplicación */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p,
+a,
+li,
+td,
+th,
+label,
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* ==========================================================================
+   ENCABEZADO ESTÁNDAR DE MÓDULO (Icono 48x48 + H1 24px + Subtítulo 13.5px)
+   Idéntico en Super Admin, Supervisor, Docente y Alumno
+   ========================================================================== */
+.module-header,
+.page-title,
+.config-page-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.module-header .title-with-icon,
+.page-title .title-with-icon,
+.config-page-title .title-with-icon {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.module-header .title-icon,
+.page-title .title-icon,
+.config-page-title .title-icon {
+  width: var(--module-icon-box-size, 48px);
+  height: var(--module-icon-box-size, 48px);
+  min-width: var(--module-icon-box-size, 48px);
+  min-height: var(--module-icon-box-size, 48px);
+  border-radius: var(--module-icon-radius, 12px);
+  background: var(--module-icon-bg, linear-gradient(135deg, #eef2ff 0%, #e0e7ff 100%));
+  border: 1px solid var(--module-icon-border, #c7d2fe);
+  color: var(--module-icon-color, #4051a3);
+  box-shadow: var(--module-icon-shadow, 0 2px 8px rgba(64, 81, 163, 0.14));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.module-header .title-icon svg,
+.page-title .title-icon svg,
+.config-page-title .title-icon svg {
+  width: var(--module-icon-svg-size, 24px);
+  height: var(--module-icon-svg-size, 24px);
+  stroke-width: var(--module-icon-stroke, 2);
+  flex-shrink: 0;
+}
+
+.module-header h1,
+.page-title h1,
+.config-page-title h1,
+.module-header .title-with-icon h1,
+.page-title .title-with-icon h1,
+.config-page-title .title-with-icon h1 {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--page-title-size, 24px);
+  font-weight: var(--page-title-weight, 700);
+  line-height: var(--page-title-line-height, 1.25);
+  letter-spacing: var(--page-title-tracking, -0.02em);
+  color: var(--text-primary, #0f172a);
+}
+
+.module-header p,
+.page-title p,
+.config-page-title p,
+.module-header .title-with-icon p,
+.page-title .title-with-icon p,
+.config-page-title .title-with-icon p {
+  margin: 3px 0 0;
+  font-family: var(--font-sans);
+  font-size: var(--page-subtitle-size, 13.5px);
+  font-weight: var(--page-subtitle-weight, 400);
+  line-height: var(--page-subtitle-line-height, 1.4);
+  color: var(--text-secondary, #64748b);
+}
+
+.module-header-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.module-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .module-header,
+  .page-title,
+  .config-page-title {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .module-header h1,
+  .page-title h1,
+  .config-page-title h1 {
+    font-size: 21px;
+  }
 }

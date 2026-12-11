@@ -1,0 +1,13 @@
+.git
+.gitignore
+.idea
+.agents
+.env
+.env.*
+target/
+Frontend/
+uploads/
+scratch/
+scripts/
+*.md
+docker-compose.yml

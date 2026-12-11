@@ -111,7 +111,7 @@ public class StudentPortalServiceImpl implements StudentPortalService {
                 .apellidoMaterno(p.getApellidoMaterno()).fechaNacimiento(p.getFechaNacimiento())
                 .telefono(p.getTelefono()).direccion(p.getDireccion()).correo(p.getCorreo())
                 .fotoUrl(p.getFotoUrl())
-                .matricula(alumno.getMatricula()).estado(alumno.getEstado()).build();
+                .matricula(alumno.getMatricula()).qrCredential(alumno.getMatricula()).estado(alumno.getEstado()).build();
     }
 
     private InscripcionResponse toInscripcionResponse(Inscripcion x) {

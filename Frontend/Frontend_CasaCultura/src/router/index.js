@@ -1,4 +1,8 @@
+import { useTheme } from '../composables/useTheme'
 import { createRouter, createWebHistory } from 'vue-router'
+import { clearStoredSession, getStoredToken } from '../services/apiService'
+import { isSessionInactive, markSessionActivity } from '../services/sessionActivity'
+import { extractRoleFromToken, isTokenValid, userMustChangePassword } from '../utils/jwt'
 
 // Layouts
 import AdminLayout from '../layouts/AdminLayout.vue'
@@ -22,28 +26,41 @@ import AdminHorariosView from '../features/horarios/views/AdminHorariosView.vue'
 import AdminInscripcionesView from '../features/inscripciones/views/AdminInscripcionesView.vue'
 import AdminAsistenciasView from '../features/asistencias/views/AdminAsistenciasView.vue'
 import AdminPagosView from '../features/pagos/views/AdminPagosView.vue'
+import AdminCredencialesView from '../features/admin/views/AdminCredencialesView.vue'
+import AdminDiplomasView from '../features/admin/views/AdminDiplomasView.vue'
 import AdminMonetizacionView from '../features/reportes/views/AdminMonetizacionView.vue'
 import AdminReportesView from '../features/reportes/views/AdminReportesView.vue'
 import AdminConfiguracionView from '../features/reportes/views/AdminConfiguracionView.vue'
 import AdminBitacoraView from '../features/reportes/views/AdminBitacoraView.vue'
+import AsistenciaQrView from '../features/asistencias/views/AsistenciaQrView.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
-      path: '/',
+      path: '/login',
+      alias: '/',
       name: 'login',
       component: LoginView,
+      meta: { public: true }
     },
     {
       path: '/alumno',
       name: 'student',
       component: StudentPortalView,
+      meta: {
+        requiresAuth: true,
+        allowedRoles: ['ALUMNO']
+      }
     },
     {
       path: '/supervisor',
       name: 'supervisor',
       component: SupervisorPortalView,
+      meta: {
+        requiresAuth: true,
+        allowedRoles: ['SUPERVISOR']
+      }
     },
     {
       path: '/docente',
@@ -52,7 +69,32 @@ const router = createRouter({
       meta: {
         title: 'Portal del Docente',
         subtitle: 'Panel de Control e Instrucción',
-        requiresTeacher: true
+        requiresAuth: true,
+        requiresTeacher: true,
+        allowedRoles: ['DOCENTE']
+      }
+    },
+    {
+      path: '/asistencia/escaner-qr',
+      name: 'asistencia-qr-scanner',
+      component: AsistenciaQrView,
+      props: { allowCamera: false },
+      meta: {
+        title: 'Escáner QR de Asistencia',
+        subtitle: 'Terminal pública exclusiva para lector óptico USB-HID',
+        publicUsbOnly: true
+      }
+    },
+    {
+      path: '/asistencia/escaner-qr-respaldo',
+      name: 'asistencia-qr-protected',
+      component: AsistenciaQrView,
+      props: { allowCamera: true },
+      meta: {
+        title: 'Escáner QR de Asistencia (Respaldo)',
+        subtitle: 'Terminal protegida con lector óptico USB-HID y cámara de respaldo',
+        requiresAuth: true,
+        allowedRoles: ['SUPER_ADMIN', 'SUPERVISOR']
       }
     },
     {
@@ -63,7 +105,11 @@ const router = createRouter({
       path: '/admin',
       component: AdminLayout,
       redirect: '/admin/dashboard',
-      meta: { requiresAdmin: true },
+      meta: {
+        requiresAuth: true,
+        requiresAdmin: true,
+        allowedRoles: ['SUPER_ADMIN']
+      },
       children: [
         {
           path: 'dashboard',
@@ -92,8 +138,8 @@ const router = createRouter({
           name: 'admin-roles',
           component: AdminRolesView,
           meta: {
-            title: 'Roles y Permisos',
-            subtitle: 'Control de accesos y permisos',
+            title: 'Roles',
+            subtitle: 'Roles del sistema (persistentes)',
             type: 'roles',
             requiresAdmin: true
           }
@@ -176,6 +222,28 @@ const router = createRouter({
           }
         },
         {
+          path: 'credenciales',
+          name: 'admin-credentials',
+          component: AdminCredencialesView,
+          meta: {
+            title: 'Credenciales QR',
+            subtitle: 'Generación de código QR e impresión masiva de credenciales',
+            type: 'credentials',
+            requiresAdmin: true
+          }
+        },
+        {
+          path: 'diplomas',
+          name: 'admin-diplomas',
+          component: AdminDiplomasView,
+          meta: {
+            title: 'Emisión de Diplomas',
+            subtitle: 'Acreditación de talleres, constancias y reconocimientos oficiales',
+            type: 'diplomas',
+            requiresAdmin: true
+          }
+        },
+        {
           path: 'monetizacion',
           name: 'admin-monetization',
           component: AdminMonetizacionView,
@@ -220,51 +288,106 @@ const router = createRouter({
           }
         }
       ]
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      redirect: '/login'
     }
   ]
 })
 
 function getStoredUser() {
-  const serializedUser = localStorage.getItem('casa-cultura-user')
-    || sessionStorage.getItem('casa-cultura-user')
-  return serializedUser ? JSON.parse(serializedUser) : null
+  try {
+    const serializedUser = localStorage.getItem('casa-cultura-user')
+      || sessionStorage.getItem('casa-cultura-user')
+    return serializedUser ? JSON.parse(serializedUser) : null
+  } catch {
+    clearStoredSession()
+    return null
+  }
+}
+
+function isLoginPath(path) {
+  return path === '/' || path === '/login'
 }
 
 router.beforeEach((to) => {
-  const token = localStorage.getItem('casa-cultura-token')
-    || sessionStorage.getItem('casa-cultura-token')
+  const token = getStoredToken()
   const user = getStoredUser()
-  const role = String(user?.rol || '').replace('ROLE_', '')
+  const tokenValid = isTokenValid(token)
+  const tokenRole = tokenValid ? extractRoleFromToken(token) : null
+  const storedRole = String(user?.rol || '').trim().toUpperCase().replace(/^ROLE_/, '')
+  const role = tokenRole || storedRole
 
-  if (to.path === '/') {
+  // Rutas públicas permitidas sin autenticación
+  if (isLoginPath(to.path) || to.path === '/asistencia/escaner-qr') {
+    if (token && !tokenValid) {
+      clearStoredSession()
+    }
+    if (to.path === '/asistencia/escaner-qr' && tokenValid && role === 'ALUMNO') {
+      return '/alumno'
+    }
     return true
   }
 
-  if (!token || !user) {
-    return '/'
+  // 1) Bloquear toda ruta privada si falta token, está expirado o corrupto
+  if (!token || !tokenValid || !user || isSessionInactive()) {
+    const hadExpiredToken = Boolean(token)
+    clearStoredSession()
+    return hadExpiredToken ? { path: '/login', query: { expired: 'true' } } : '/login'
   }
 
-  if (user?.debeCambiarPassword && to.path !== '/') {
-    return '/'
+  // 2) Bloquear si el rol en almacenamiento no coincide con el rol firmado en el JWT
+  if (!role || (tokenRole && storedRole && tokenRole !== storedRole)) {
+    clearStoredSession()
+    return '/login'
   }
 
-  if (to.path === '/docente' && role !== 'DOCENTE') {
-    return role === 'SUPERVISOR' ? '/supervisor' : role === 'ALUMNO' ? '/alumno' : role === 'SUPER_ADMIN' ? '/admin/dashboard' : '/'
+  // 3) Bloquear acceso a paneles si el usuario debe cambiar su contraseña obligatoriamente
+  if (userMustChangePassword(user)) {
+    return '/login'
   }
 
-  if (to.path === '/alumno' && role !== 'ALUMNO') {
-    return role === 'DOCENTE' ? '/docente' : role === 'SUPERVISOR' ? '/supervisor' : role === 'SUPER_ADMIN' ? '/admin/dashboard' : '/'
+  // 4) Validar que el rol del usuario coincida con la ruta solicitada (meta y prefijos)
+  const matchedAllowedRoles = [...to.matched]
+    .reverse()
+    .find((record) => Array.isArray(record.meta?.allowedRoles) && record.meta.allowedRoles.length > 0)
+    ?.meta?.allowedRoles
+
+  if (Array.isArray(matchedAllowedRoles) && !matchedAllowedRoles.includes(role)) {
+    return '/login'
   }
 
-  if (to.path === '/supervisor' && role !== 'SUPERVISOR') {
-    return role === 'DOCENTE' ? '/docente' : role === 'ALUMNO' ? '/alumno' : role === 'SUPER_ADMIN' ? '/admin/dashboard' : '/'
+  if (to.path.startsWith('/docente') && role !== 'DOCENTE') {
+    return '/login'
+  }
+
+  if (to.path.startsWith('/alumno') && role !== 'ALUMNO') {
+    return '/login'
+  }
+
+  if (to.path.startsWith('/supervisor') && role !== 'SUPERVISOR') {
+    return '/login'
   }
 
   if ((to.path.startsWith('/admin') || to.path === '/super-admin') && role !== 'SUPER_ADMIN') {
-    return role === 'DOCENTE' ? '/docente' : role === 'SUPERVISOR' ? '/supervisor' : role === 'ALUMNO' ? '/alumno' : '/'
+    return '/login'
   }
 
+  markSessionActivity(false)
   return true
+})
+
+router.afterEach((to) => {
+  try {
+    if (isLoginPath(to.path)) {
+      if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.setAttribute('data-theme', 'default')
+      }
+    } else {
+      useTheme().initTheme()
+    }
+  } catch {}
 })
 
 export default router

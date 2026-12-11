@@ -1,27 +1,175 @@
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  Menu,
   Bell,
-  Maximize,
-  Minimize,
-  UserCircle,
-  LogOut
+  CheckCheck,
+  CreditCard,
+  UserPlus,
+  BarChart3,
+  ExternalLink,
+  CheckCircle2,
+  Clock,
+  AlertTriangle,
+  Mail,
+  BookOpen,
+  GraduationCap,
+  X
 } from 'lucide-vue-next'
-import { clearStoredSession } from '../../services/apiService'
+import AppTopbar from '../common/AppTopbar.vue'
+import { apiRequest, clearStoredSession } from '../../services/apiService'
+import { notifyAllAutomaticPayments } from '../../services/superAdminService.js'
 import { toggleAdminSidebar } from './adminNavState.js'
 
 const route = useRoute()
 const router = useRouter()
 
+const topbarRef = ref(null)
 const showNotifications = ref(false)
-const showUserMenu = ref(false)
-const isFullscreen = ref(false)
 const storedUser = ref(null)
+const notificationWrapperRef = ref(null)
+
+const notifications = ref([])
+const isLoadingNotifications = ref(false)
+
+const showLoginPaymentReminder = ref(false)
+const isSendingEmails = ref(false)
+const emailFeedback = ref('')
+
+const paymentNotifications = computed(() => {
+  return (notifications.value || []).filter(n =>
+    n.tipo === 'PAGO_RETRASADO' ||
+    n.tipo === 'PAGO_PROXIMO_VENCER' ||
+    n.tipo === 'PAGO_INSCRIPCION_PENDIENTE' ||
+    n.tipo === 'PAGO_FALTANTE'
+  )
+})
+
+const paymentOverdueCount = computed(() => {
+  return paymentNotifications.value.filter(n => n.tipo === 'PAGO_RETRASADO').length
+})
+
+const paymentUpcomingCount = computed(() => {
+  return paymentNotifications.value.filter(n => n.tipo === 'PAGO_PROXIMO_VENCER').length
+})
+
+const paymentPendingEnrollmentCount = computed(() => {
+  return paymentNotifications.value.filter(n => n.tipo === 'PAGO_INSCRIPCION_PENDIENTE').length
+})
+
+const docentesSinUsuarioCount = computed(() => {
+  return (notifications.value || []).filter(n => n.tipo === 'DOCENTE_SIN_USUARIO').length
+})
+
+const alumnosSinUsuarioCount = computed(() => {
+  return (notifications.value || []).filter(n => n.tipo === 'ALUMNO_SIN_USUARIO').length
+})
+
+const checkLoginReminder = () => {
+  const role = String(storedUser.value?.rol || storedUser.value?.nombreRol || '').toUpperCase()
+  const isSuperAdmin = role.includes('SUPER_ADMIN') || role.includes('SUPERVISOR')
+  const alreadySeen = typeof window !== 'undefined' && window.sessionStorage?.getItem('casa-cultura-login-reminder-seen')
+
+  if (isSuperAdmin && !alreadySeen && (notifications.value || []).length > 0) {
+    showLoginPaymentReminder.value = true
+  }
+}
+
+const dismissLoginReminder = () => {
+  showLoginPaymentReminder.value = false
+  if (typeof window !== 'undefined') {
+    window.sessionStorage?.setItem('casa-cultura-login-reminder-seen', 'true')
+  }
+}
+
+const handleSendPaymentEmails = async () => {
+  try {
+    isSendingEmails.value = true
+    emailFeedback.value = ''
+    const res = await notifyAllAutomaticPayments(7)
+    const count = res?.totalNotificacionesEnviadas ?? res?.data?.totalNotificacionesEnviadas ?? 0
+    emailFeedback.value = `¡Notificaciones enviadas! Se enviaron ${count} correos a los alumnos.`
+    setTimeout(() => {
+      emailFeedback.value = ''
+    }, 6000)
+  } catch (err) {
+    emailFeedback.value = 'Error al enviar notificaciones: ' + (err.message || err)
+  } finally {
+    isSendingEmails.value = false
+  }
+}
+
+const loadNotifications = async () => {
+  try {
+    isLoadingNotifications.value = true
+    const data = await apiRequest('/api/v1/notificaciones')
+    if (Array.isArray(data)) {
+      notifications.value = data
+      checkLoginReminder()
+    } else {
+      notifications.value = []
+    }
+  } catch (err) {
+    console.error('Error al cargar notificaciones:', err)
+  } finally {
+    isLoadingNotifications.value = false
+  }
+}
+
+const toggleNotifications = () => {
+  showNotifications.value = !showNotifications.value
+  if (showNotifications.value) {
+    topbarRef.value?.closeUserMenu?.()
+    loadNotifications()
+  }
+}
+
+const handleClickOutside = (event) => {
+  if (
+    showNotifications.value &&
+    notificationWrapperRef.value &&
+    !notificationWrapperRef.value.contains(event.target)
+  ) {
+    showNotifications.value = false
+  }
+}
+
+const handleLiberarNotificacion = async (id) => {
+  try {
+    notifications.value = notifications.value.filter((n) => n.id !== id)
+    await apiRequest(`/api/v1/notificaciones/${encodeURIComponent(id)}/liberar`, {
+      method: 'POST'
+    })
+  } catch (err) {
+    console.error('Error al liberar notificación:', err)
+    await loadNotifications()
+  }
+}
+
+const handleLiberarTodas = async () => {
+  try {
+    notifications.value = []
+    await apiRequest('/api/v1/notificaciones/liberar-todas', {
+      method: 'POST'
+    })
+  } catch (err) {
+    console.error('Error al liberar todas las notificaciones:', err)
+    await loadNotifications()
+  }
+}
+
+const handleNavigate = (ruta) => {
+  if (ruta) {
+    showNotifications.value = false
+    router.push(ruta)
+  }
+}
 
 onMounted(() => {
-  const serialized = localStorage.getItem('casa-cultura-user') || sessionStorage.getItem('casa-cultura-user')
+  const serialized =
+    (typeof window !== 'undefined' && window.localStorage?.getItem('casa-cultura-user')) ||
+    (typeof window !== 'undefined' && window.sessionStorage?.getItem('casa-cultura-user')) ||
+    null
   if (serialized) {
     try {
       storedUser.value = JSON.parse(serialized)
@@ -29,13 +177,21 @@ onMounted(() => {
       storedUser.value = null
     }
   }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('click', handleClickOutside)
+  }
+  loadNotifications()
 })
 
-const isTeacher = computed(() => route.path.startsWith('/docente'))
+onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('click', handleClickOutside)
+  }
+})
 
-const headerTitle = computed(() => route.meta.title || 'Dashboard')
-
-const headerSubtitle = computed(() => 'Casa de la Cultura de Tlaxiaco')
+const headerTitle = computed(() => route.meta?.title || 'Dashboard')
+const headerSubtitle = computed(() => route.meta?.subtitle || 'Casa de la Cultura de Tlaxiaco')
 
 const userName = computed(() => {
   if (storedUser.value?.persona) {
@@ -55,7 +211,7 @@ const userRole = computed(() => {
 })
 
 const userPhotoUrl = computed(() => {
-  return storedUser.value?.persona?.fotoUrl || storedUser.value?.fotoUrl || null
+  return storedUser.value?.persona?.fotoUrl || storedUser.value?.fotoUrl || ''
 })
 
 const userInitials = computed(() => {
@@ -67,26 +223,6 @@ const userInitials = computed(() => {
   return 'SA'
 })
 
-const notifications = ref([
-  { title: 'Sistema actualizado', detail: 'Conexión activa con Casa de la Cultura API' },
-  { title: 'Pagos y asistencias sincronizados', detail: 'Información en tiempo real' },
-  { title: 'Control de accesos y roles', detail: 'Seguridad JWT activa' }
-])
-
-const toggleFullscreen = async () => {
-  if (!document.fullscreenElement) {
-    if (document.documentElement.requestFullscreen) {
-      await document.documentElement.requestFullscreen()
-      isFullscreen.value = true
-    }
-  } else {
-    if (document.exitFullscreen) {
-      await document.exitFullscreen()
-      isFullscreen.value = false
-    }
-  }
-}
-
 const handleLogout = async () => {
   clearStoredSession()
   await router.push('/')
@@ -94,41 +230,34 @@ const handleLogout = async () => {
 </script>
 
 <template>
-  <header class="header">
-    <div class="header-left">
-      <button
-        class="icon-button menu-toggle-btn"
-        aria-label="Abrir menú de navegación"
-        @click="toggleAdminSidebar"
-      >
-        <Menu :size="22" />
-      </button>
-
-      <div>
-        <h2>{{ headerTitle }}</h2>
-        <span>{{ headerSubtitle }}</span>
-      </div>
-    </div>
-
-    <div class="header-right">
-      <nav class="role-switcher" aria-label="Cambiar vista">
-        <RouterLink
-          to="/admin/dashboard"
-          class="selected"
-        >
-          Administrador
-        </RouterLink>
-      </nav>
-
-      <div class="notification-wrapper">
+  <AppTopbar
+    ref="topbarRef"
+    :title="headerTitle"
+    :subtitle="headerSubtitle"
+    home-to="/admin/dashboard"
+    home-title="Panel Principal / Inicio"
+    :user-name="userName"
+    :user-badge="userRole"
+    :user-photo-url="userPhotoUrl"
+    :user-initials="userInitials"
+    :show-cycle-badge="true"
+    :show-fullscreen="true"
+    :use-user-dropdown="true"
+    @toggle-menu="toggleAdminSidebar"
+    @logout="handleLogout"
+  >
+    <template #actions>
+      <!-- Notificaciones con panel interactivo y cierre al hacer clic fuera -->
+      <div ref="notificationWrapperRef" class="notification-wrapper">
         <button
           class="icon-button notification"
+          type="button"
           aria-label="Ver notificaciones"
           :aria-expanded="showNotifications"
-          @click="showNotifications = !showNotifications; showUserMenu = false"
+          @click.stop="toggleNotifications"
         >
-          <Bell :size="21" />
-          <span class="notification-badge">
+          <Bell :size="19" />
+          <span v-if="notifications.length > 0" class="notification-badge">
             {{ notifications.length }}
           </span>
         </button>
@@ -136,421 +265,791 @@ const handleLogout = async () => {
         <div
           v-if="showNotifications"
           class="notifications-panel"
+          @click.stop
         >
-          <h3>Notificaciones</h3>
-
-          <div
-            v-for="notification in notifications"
-            :key="notification.title"
-            class="notification-item"
-          >
-            <strong>{{ notification.title }}</strong>
-            <span>{{ notification.detail }}</span>
+          <div class="notifications-header">
+            <div class="notif-header-title">
+              <h3>Notificaciones</h3>
+              <span v-if="notifications.length > 0" class="notif-count-badge">
+                {{ notifications.length }}
+              </span>
+            </div>
+            <button
+              v-if="notifications.length > 0"
+              class="liberar-todas-btn"
+              type="button"
+              title="Liberar todas las notificaciones"
+              @click.stop="handleLiberarTodas"
+            >
+              <CheckCheck :size="15" />
+              Liberar todas
+            </button>
           </div>
-        </div>
-      </div>
 
-      <button
-        class="icon-button"
-        title="Pantalla completa"
-        @click="toggleFullscreen"
-      >
-        <Minimize
-          v-if="isFullscreen"
-          :size="20"
-        />
-        <Maximize
-          v-else
-          :size="20"
-        />
-      </button>
-
-      <div class="user-menu-wrapper">
-        <div
-          class="user-info"
-          @click="showUserMenu = !showUserMenu; showNotifications = false"
-        >
-          <div class="header-avatar-capsule">
-            <img
-              v-if="userPhotoUrl"
-              :src="userPhotoUrl"
-              alt="Foto de perfil"
-              class="header-avatar-img"
-            />
-            <span v-else class="header-avatar-initials">{{ userInitials }}</span>
+          <div v-if="isLoadingNotifications" class="notifications-loading">
+            Cargando notificaciones...
           </div>
-          <div>
-            <strong>{{ userName }}</strong>
-            <span>{{ userRole }}</span>
-          </div>
-        </div>
 
-        <div
-          v-if="showUserMenu"
-          class="user-dropdown"
-        >
-          <div class="user-dropdown-header">
-            <div class="user-dropdown-top">
-              <div class="header-avatar-capsule small">
-                <img
-                  v-if="userPhotoUrl"
-                  :src="userPhotoUrl"
-                  alt="Foto"
-                  class="header-avatar-img"
-                />
-                <span v-else class="header-avatar-initials">{{ userInitials }}</span>
+          <div v-else-if="notifications.length === 0" class="notifications-empty">
+            <CheckCircle2 :size="34" class="empty-icon" />
+            <p><strong>¡Todo al día!</strong></p>
+            <span>No hay notificaciones pendientes por atender.</span>
+          </div>
+
+          <div v-else class="notifications-list">
+            <div
+              v-for="notification in notifications"
+              :key="notification.id"
+              class="notification-item"
+              :class="`severidad-${notification.severidad}`"
+            >
+              <div class="notif-icon-box">
+                <CreditCard v-if="notification.tipo === 'PAGO_FALTANTE' || notification.tipo === 'PAGO_INSCRIPCION_PENDIENTE'" :size="18" />
+                <AlertTriangle v-else-if="notification.tipo === 'PAGO_RETRASADO'" :size="18" />
+                <Clock v-else-if="notification.tipo === 'PAGO_PROXIMO_VENCER'" :size="18" />
+                <BookOpen v-else-if="notification.tipo === 'DOCENTE_SIN_USUARIO'" :size="18" />
+                <GraduationCap v-else-if="notification.tipo === 'ALUMNO_SIN_USUARIO'" :size="18" />
+                <BarChart3 v-else :size="18" />
               </div>
-              <div class="user-dropdown-meta">
-                <strong>{{ userName }}</strong>
-                <span>{{ userRole }}</span>
+
+              <div class="notif-body">
+                <div class="notif-title-row" @click="handleNavigate(notification.ruta)">
+                  <strong>{{ notification.titulo }}</strong>
+                  <span class="notif-date">{{ notification.fecha }}</span>
+                </div>
+                <p class="notif-detail" @click="handleNavigate(notification.ruta)">
+                  {{ notification.detalle }}
+                </p>
+
+                <div class="notif-action-row">
+                  <button
+                    v-if="notification.ruta"
+                    type="button"
+                    class="notif-link-btn"
+                    @click.stop="handleNavigate(notification.ruta)"
+                  >
+                    Ir al módulo <ExternalLink :size="12" />
+                  </button>
+                  <button
+                    type="button"
+                    class="liberar-single-btn"
+                    title="Liberar esta notificación"
+                    @click.stop="handleLiberarNotificacion(notification.id)"
+                  >
+                    Liberar
+                  </button>
+                </div>
               </div>
             </div>
           </div>
+        </div>
+      </div>
+    </template>
+  </AppTopbar>
+
+  <!-- Modal de Alertas y Pendientes al Iniciar Sesión para Super Admin -->
+  <Teleport to="body">
+    <div
+      v-if="showLoginPaymentReminder"
+      class="payment-reminder-modal-overlay"
+      @click.self="dismissLoginReminder"
+    >
+      <div class="payment-reminder-card">
+        <div class="reminder-card-header">
+          <div class="reminder-title-box">
+            <div class="reminder-icon-circle">
+              <Bell :size="24" />
+            </div>
+            <div>
+              <h3>Alertas y Pendientes al Iniciar Sesión</h3>
+              <p>Casa de la Cultura de Tlaxiaco • Alertas Administrativas</p>
+            </div>
+          </div>
           <button
-            class="logout-btn"
-            @click="handleLogout"
+            class="reminder-close-btn"
+            type="button"
+            title="Cerrar recordatorio"
+            @click="dismissLoginReminder"
           >
-            <LogOut :size="16" />
-            Cerrar Sesión
+            <X :size="20" />
           </button>
+        </div>
+
+        <div class="reminder-stats-row">
+          <div v-if="docentesSinUsuarioCount > 0" class="reminder-stat-pill orange">
+            <span class="stat-number">{{ docentesSinUsuarioCount }}</span>
+            <span class="stat-label">Docentes sin Usuario</span>
+          </div>
+          <div v-if="alumnosSinUsuarioCount > 0" class="reminder-stat-pill orange">
+            <span class="stat-number">{{ alumnosSinUsuarioCount }}</span>
+            <span class="stat-label">Alumnos sin Usuario</span>
+          </div>
+          <div v-if="paymentOverdueCount > 0" class="reminder-stat-pill danger">
+            <span class="stat-number">{{ paymentOverdueCount }}</span>
+            <span class="stat-label">Pagos Retrasados</span>
+          </div>
+          <div v-if="paymentUpcomingCount > 0" class="reminder-stat-pill warning">
+            <span class="stat-number">{{ paymentUpcomingCount }}</span>
+            <span class="stat-label">Próximos a Vencer (1 sem.)</span>
+          </div>
+          <div v-if="paymentPendingEnrollmentCount > 0" class="reminder-stat-pill orange">
+            <span class="stat-number">{{ paymentPendingEnrollmentCount }}</span>
+            <span class="stat-label">Inscripciones Pendientes</span>
+          </div>
+        </div>
+
+        <p class="reminder-intro-text">
+          Se han detectado alertas operativas en el sistema (docentes o alumnos sin usuario de acceso, pagos pendientes o próximos a vencer). Revisa el resumen a continuación para atenderlos a la brevedad.
+        </p>
+
+        <div class="reminder-items-list">
+          <div
+            v-for="item in notifications.slice(0, 6)"
+            :key="item.id"
+            class="reminder-item-row"
+            :class="`severidad-${item.severidad}`"
+          >
+            <div class="reminder-item-icon">
+              <AlertTriangle v-if="item.tipo === 'PAGO_RETRASADO'" :size="16" />
+              <Clock v-else-if="item.tipo === 'PAGO_PROXIMO_VENCER'" :size="16" />
+              <BookOpen v-else-if="item.tipo === 'DOCENTE_SIN_USUARIO'" :size="16" />
+              <GraduationCap v-else-if="item.tipo === 'ALUMNO_SIN_USUARIO'" :size="16" />
+              <CreditCard v-else :size="16" />
+            </div>
+            <div class="reminder-item-info">
+              <strong>{{ item.titulo }}</strong>
+              <span>{{ item.detalle }}</span>
+            </div>
+          </div>
+          <div v-if="notifications.length > 6" class="reminder-more-count">
+            Y {{ notifications.length - 6 }} notificación(es) pendiente(s) más...
+          </div>
+        </div>
+
+        <div v-if="emailFeedback" class="reminder-email-feedback">
+          {{ emailFeedback }}
+        </div>
+
+        <div class="reminder-card-footer">
+          <button
+            v-if="docentesSinUsuarioCount > 0 || alumnosSinUsuarioCount > 0"
+            type="button"
+            class="reminder-action-btn secondary-btn"
+            @click="handleNavigate('/admin/usuarios'); dismissLoginReminder()"
+          >
+            <UserPlus :size="16" />
+            <span>Gestionar Usuarios sin Acceso</span>
+          </button>
+          <button
+            v-if="paymentNotifications.length > 0"
+            type="button"
+            class="reminder-action-btn email-btn"
+            :disabled="isSendingEmails"
+            @click="handleSendPaymentEmails"
+          >
+            <Mail :size="16" />
+            <span>{{ isSendingEmails ? 'Enviando...' : 'Enviar Recordatorios de Pago' }}</span>
+          </button>
+
+          <div class="reminder-footer-right">
+            <button
+              type="button"
+              class="reminder-action-btn secondary-btn"
+              @click="dismissLoginReminder"
+            >
+              Entendido
+            </button>
+            <button
+              type="button"
+              class="reminder-action-btn primary-btn"
+              @click="handleNavigate('/admin/pagos'); dismissLoginReminder()"
+            >
+              <span>Ir al Módulo de Pagos</span>
+              <ExternalLink :size="15" />
+            </button>
+          </div>
         </div>
       </div>
     </div>
-  </header>
+  </Teleport>
 </template>
 
 <style scoped>
-.header {
-  height: 85px;
-  background: white;
-  border-bottom: 1px solid #e6e8ee;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 30px;
+.notification-wrapper {
   position: relative;
-  z-index: 20;
-}
-
-.header-left,
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-}
-
-.role-switcher {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px;
-  background: #f1f4f8;
-  border: 1px solid #e4e8ee;
-  border-radius: 8px;
-}
-
-.role-switcher a {
-  padding: 7px 12px;
-  border-radius: 6px;
-  color: #667085;
-  font-size: 12px;
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.role-switcher a:hover,
-.role-switcher a.selected {
-  background: white;
-  color: #3156b8;
-  box-shadow: 0 1px 3px rgb(31 41 55 / 12%);
-}
-
-.notification-wrapper,
-.user-menu-wrapper {
-  position: relative;
-}
-
-.header h2 {
-  margin: 0;
-  font-size: 20px;
-  color: #202838;
-  font-weight: 700;
-}
-
-.header-left span {
-  font-size: 13px;
-  color: #858c9a;
+  flex-shrink: 0;
 }
 
 .icon-button {
   position: relative;
-  border: none;
-  background: #f5f6f9;
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0;
+  border: 1px solid var(--topbar-btn-border, #e2e8f0);
+  background: var(--topbar-btn-bg, #f8fafc);
+  border-radius: 9px;
   cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #4d5667;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  color: var(--topbar-btn-text, #475569);
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  box-sizing: border-box;
 }
 
 .icon-button:hover {
-  background: #ebeef5;
-  color: #202838;
-}
-
-.menu-toggle-btn {
-  display: none;
-}
-
-@media (max-width: 840px) {
-  .menu-toggle-btn {
-    display: flex;
-  }
+  background: var(--topbar-btn-hover-bg, #eef2f6);
+  border-color: var(--topbar-btn-hover-border, #cbd5e1);
+  color: var(--topbar-btn-hover-text, #0f172a);
 }
 
 .notification-badge {
   position: absolute;
-  top: -4px;
-  right: -4px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #dc3545;
-  color: white;
+  top: 4px;
+  right: 4px;
+  background: #e23b3b;
+  color: #ffffff;
+  border-radius: 10px;
   font-size: 10px;
   font-weight: 700;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.notifications-panel,
-.user-dropdown {
-  position: absolute;
-  top: calc(100% + 12px);
-  right: 0;
-  z-index: 100;
-  background: white;
-  border: 1px solid #e1e5ec;
-  border-radius: 10px;
-  box-shadow: 0 12px 30px rgb(25 35 55 / 18%);
+  border: 2px solid var(--topbar-bg, #ffffff);
 }
 
 .notifications-panel {
-  width: min(340px, calc(100vw - 32px));
-  padding: 18px;
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 100;
+  background: #ffffff;
+  border: 1px solid #e1e5ec;
+  border-radius: 12px;
+  box-shadow: 0 16px 36px rgb(25 35 55 / 18%);
+  width: min(390px, calc(100vw - 32px));
+  max-height: 520px;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
 }
 
-.notifications-panel h3 {
-  margin: 0 0 12px;
-  color: #202838;
-  font-size: 16px;
+.notifications-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  background: #f8fafc;
+  border-bottom: 1px solid #edf0f4;
+}
+
+.notif-header-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.notifications-header h3 {
+  margin: 0;
+  color: #1e293b;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.notif-count-badge {
+  font-size: 11px;
+  background: #e0e7ff;
+  color: #3730a3;
+  padding: 1px 7px;
+  border-radius: 12px;
+  font-weight: 700;
+}
+
+.liberar-todas-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  color: #4338ca;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  transition: all 0.2s ease;
+}
+
+.liberar-todas-btn:hover {
+  background: #eef2ff;
+  color: #312e81;
+}
+
+.notifications-loading {
+  padding: 28px;
+  text-align: center;
+  font-size: 13px;
+  color: #94a3b8;
+}
+
+.notifications-empty {
+  padding: 36px 20px;
+  text-align: center;
+  color: #64748b;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.empty-icon {
+  color: #10b981;
+}
+
+.notifications-empty p {
+  margin: 0;
+  font-size: 14px;
+  color: #1e293b;
+}
+
+.notifications-empty span {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.notifications-list {
+  overflow-y: auto;
+  max-height: 420px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .notification-item {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 0;
-  border-top: 1px solid #edf0f4;
-}
-
-.notification-item:first-of-type {
-  border-top: 0;
-  padding-top: 0;
-}
-
-.notification-item strong {
-  color: #31394a;
-  font-size: 13px;
-}
-
-.notification-item span {
-  color: #858c9a;
-  font-size: 12px;
-}
-
-.user-info {
-  display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  color: #31394a;
-  cursor: pointer;
-  padding: 4px 8px;
+  padding: 10px;
   border-radius: 8px;
-  transition: background-color 0.2s ease;
+  background: #ffffff;
+  border: 1px solid #edf0f4;
+  border-left-width: 4px;
+  transition: all 0.2s ease;
 }
 
-.user-info:hover {
-  background: #f5f6f9;
+.notification-item:hover {
+  background: #f8fafc;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
 }
 
-.user-info div {
-  display: flex;
-  flex-direction: column;
+.notification-item.severidad-danger {
+  border-left-color: #ef4444;
 }
 
-.user-info strong {
-  font-size: 14px;
-  font-weight: 600;
+.notification-item.severidad-warning {
+  border-left-color: #f59e0b;
 }
 
-.user-info span {
-  font-size: 11px;
-  color: #8b92a0;
+.notification-item.severidad-info {
+  border-left-color: #3b82f6;
 }
 
-.header-avatar-capsule {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #4051a3 0%, #6366f1 100%);
-  color: #ffffff;
+.notif-icon-box {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 700;
-  font-size: 13px;
-  overflow: hidden;
   flex-shrink: 0;
-  box-shadow: 0 2px 6px rgba(64, 81, 163, 0.25);
-  border: 2px solid #e2e8f0;
 }
 
-.header-avatar-capsule.small {
-  width: 32px;
-  height: 32px;
-  font-size: 11px;
+.severidad-danger .notif-icon-box {
+  background: #fef2f2;
+  color: #dc2626;
 }
 
-.header-avatar-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 50%;
+.severidad-warning .notif-icon-box {
+  background: #fffbeb;
+  color: #d97706;
 }
 
-.header-avatar-initials {
-  letter-spacing: 0.5px;
+.severidad-info .notif-icon-box {
+  background: #eff6ff;
+  color: #2563eb;
 }
 
-.user-dropdown-top {
+.notif-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.notif-title-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  margin-bottom: 2px;
 }
 
-.user-dropdown-meta {
-  display: flex;
-  flex-direction: column;
-}
-
-.user-dropdown {
-  width: 220px;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.user-dropdown-header {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid #edf0f4;
-}
-
-.user-dropdown-header strong {
+.notif-title-row strong {
   font-size: 13px;
-  color: #202838;
+  color: #1e293b;
+  font-weight: 600;
+  line-height: 1.3;
 }
 
-.user-dropdown-header span {
-  font-size: 11px;
-  color: #8b92a0;
+.notif-date {
+  font-size: 10px;
+  color: #94a3b8;
+  white-space: nowrap;
 }
 
-.logout-btn {
+.notif-detail {
+  font-size: 12px;
+  color: #64748b;
+  margin: 0;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.notif-action-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 10px;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #f1f5f9;
+}
+
+.notif-link-btn {
+  font-size: 11px;
+  color: #4338ca;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: none;
   border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.notif-link-btn:hover {
+  text-decoration: underline;
+}
+
+.liberar-single-btn {
+  font-size: 11px;
+  color: #64748b;
+  background: #f1f5f9;
+  border: none;
+  border-radius: 4px;
+  padding: 3px 8px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.liberar-single-btn:hover {
   background: #fee2e2;
   color: #dc2626;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.2s ease;
 }
 
-.logout-btn:hover {
-  background: #fecaca;
-}
-
-@media (max-width: 900px) {
-  .header {
-    padding: 0 18px;
-  }
-
-  .header-right {
-    gap: 10px;
-  }
-
-  .role-switcher a {
-    padding-inline: 8px;
-  }
-
-  .user-info div {
-    display: none;
-  }
-}
-
-@media (max-width: 560px) {
-  .header {
-    height: 68px;
-    padding: 0 12px;
-  }
-
-  .header-left,
-  .header-right {
-    gap: 8px;
-  }
-
-  .header h2 {
-    max-width: 145px;
-    overflow: hidden;
-    font-size: 15px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .header-left span,
-  .role-switcher {
-    display: none;
-  }
-
+@media (max-width: 768px) {
   .icon-button {
     width: 36px;
     height: 36px;
-  }
-
-  .user-info > svg {
-    width: 32px;
-    height: 32px;
+    min-width: 36px;
+    min-height: 36px;
   }
 
   .notifications-panel {
     position: fixed;
-    top: 76px;
+    top: 66px;
     right: 12px;
+    width: min(350px, calc(100vw - 24px));
   }
+}
+
+/* Payment Reminder Modal Overlay */
+.payment-reminder-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background-color: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overscroll-behavior: contain;
+  animation: fadeIn 150ms ease-out;
+}
+
+.payment-reminder-card {
+  background: #ffffff;
+  border-radius: 16px;
+  max-width: 620px;
+  width: 100%;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+}
+
+.reminder-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.reminder-title-box {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.reminder-icon-circle {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #2563eb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.reminder-title-box h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.reminder-title-box p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.reminder-close-btn {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+}
+
+.reminder-close-btn:hover {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.reminder-stats-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  padding: 16px 24px 8px;
+}
+
+.reminder-stat-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 8px;
+  border-radius: 10px;
+  text-align: center;
+}
+
+.reminder-stat-pill.danger {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #dc2626;
+}
+
+.reminder-stat-pill.warning {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #d97706;
+}
+
+.reminder-stat-pill.orange {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #ea580c;
+}
+
+.stat-number {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.stat-label {
+  font-size: 11px;
+  font-weight: 600;
+  margin-top: 4px;
+}
+
+.reminder-intro-text {
+  font-size: 13px;
+  color: #475569;
+  padding: 8px 24px;
+  margin: 0;
+  line-height: 1.45;
+}
+
+.reminder-items-list {
+  padding: 0 24px;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.reminder-item-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  border: 1px solid #e2e8f0;
+}
+
+.reminder-item-row.severidad-danger {
+  background: #fef2f2;
+  border-color: #fee2e2;
+  color: #991b1b;
+}
+
+.reminder-item-row.severidad-warning {
+  background: #fffbeb;
+  border-color: #fef3c7;
+  color: #92400e;
+}
+
+.reminder-item-icon {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.reminder-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.reminder-item-info strong {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.reminder-item-info span {
+  font-size: 11px;
+  color: #475569;
+  line-height: 1.35;
+}
+
+.reminder-more-count {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  padding: 4px;
+}
+
+.reminder-email-feedback {
+  margin: 0 24px 8px;
+  padding: 8px 12px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+
+.reminder-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.reminder-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.reminder-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  transition: all 0.2s ease;
+}
+
+.reminder-action-btn.email-btn {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.reminder-action-btn.email-btn:hover:not(:disabled) {
+  background: #0369a1;
+}
+
+.reminder-action-btn.secondary-btn {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.reminder-action-btn.secondary-btn:hover {
+  background: #cbd5e1;
+}
+
+.reminder-action-btn.primary-btn {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.reminder-action-btn.primary-btn:hover {
+  background: #1d4ed8;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 </style>

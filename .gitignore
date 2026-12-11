@@ -4,6 +4,15 @@ target/
 !**/src/main/**/target/
 !**/src/test/**/target/
 
+### Environment Variables, Agent Memory & Local Artifacts ###
+.agents/
+.env
+.env.*
+!.env.example
+uploads/
+scratch/
+*.zip
+
 ### STS ###
 .apt_generated
 .classpath

@@ -1,37 +1,8 @@
-.admin-layout {
-  display: flex;
-  min-height: 100vh;
-  background: #f5f6fa;
-}
-
-.main-content {
-  flex: 1;
-  min-width: 0;
-}
-
 .dashboard-content {
   padding: 0;
 }
 
-.page-title {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 28px;
-}
-
-.page-title h1 {
-  margin: 0;
-  color: #202838;
-  font-size: 26px;
-  font-weight: 700;
-}
-
-.page-title p {
-  color: #7b8494;
-  margin: 4px 0 0;
-  font-size: 13px;
-}
+/* .page-title, h1 y p heredan la escala global unificada desde main.css */
 
 .date {
   background: white;
@@ -41,6 +12,84 @@
   color: #697386;
   font-size: 13px;
   font-weight: 600;
+}
+
+.page-title-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.quick-qr-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 18px;
+  background: var(--accent-gradient, linear-gradient(135deg, #4051a3 0%, #5b6cd9 100%));
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  box-shadow: var(--accent-shadow, 0 4px 14px rgba(64, 81, 163, 0.25));
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  text-decoration: none;
+}
+
+.quick-qr-action-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--accent-shadow, 0 6px 20px rgba(64, 81, 163, 0.35));
+  background: var(--accent-gradient-hover, linear-gradient(135deg, #313f82 0%, #4051a3 100%));
+}
+
+.quick-qr-action-btn:active {
+  transform: translateY(0);
+}
+
+.qr-btn-icon-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.qr-btn-icon {
+  color: #ffffff;
+}
+
+
+.qr-btn-text {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+}
+
+.qr-btn-title {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.qr-btn-sub {
+  font-size: 11px;
+  opacity: 0.85;
+  font-weight: 500;
+}
+
+@media (max-width: 640px) {
+  .page-title {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+  .page-title-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
 }
 
 .error-banner {

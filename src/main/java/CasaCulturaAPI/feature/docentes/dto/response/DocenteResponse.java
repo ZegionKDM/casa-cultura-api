@@ -8,6 +8,7 @@ import lombok.Data;
 public class DocenteResponse {
     private Long id;
     private Long personaId;
+    private String codigo;
     private String nombre;
     private String apellidoPaterno;
     private String apellidoMaterno;
@@ -18,4 +19,3 @@ public class DocenteResponse {
     private String especialidad;
     private EstadoRegistro estado;
 }
-

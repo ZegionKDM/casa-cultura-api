@@ -187,7 +187,17 @@ async function handleCreateFullWorkshop(payload) {
         })
       }
 
-      if (payload.dia && payload.horaInicio && payload.horaFin) {
+      if (payload.slots && payload.slots.length > 0) {
+        const slotsPayload = payload.slots.map(s => ({
+          dias: s.dias,
+          horaInicio: s.horaInicio.length === 5 ? `${s.horaInicio}:00` : s.horaInicio,
+          horaFin: s.horaFin.length === 5 ? `${s.horaFin}:00` : s.horaFin
+        }))
+        await createSchedulesBatch({
+          grupoId: Number(groupId),
+          slots: slotsPayload
+        })
+      } else if (payload.dia && payload.horaInicio && payload.horaFin) {
         await createSchedule({
           grupoId: Number(groupId),
           dia: payload.dia,
@@ -236,13 +246,25 @@ async function handleCreateDirectGroup(payload) {
       })
     }
 
-    if (payload.agregarHorarioInicial && payload.dia && payload.horaInicio && payload.horaFin) {
-      await createSchedule({
-        grupoId: Number(groupId),
-        dia: payload.dia,
-        horaInicio: payload.horaInicio.length === 5 ? `${payload.horaInicio}:00` : payload.horaInicio,
-        horaFin: payload.horaFin.length === 5 ? `${payload.horaFin}:00` : payload.horaFin
-      })
+    if (payload.agregarHorarioInicial) {
+      if (payload.slots && payload.slots.length > 0) {
+        const slotsPayload = payload.slots.map(s => ({
+          dias: s.dias,
+          horaInicio: s.horaInicio.length === 5 ? `${s.horaInicio}:00` : s.horaInicio,
+          horaFin: s.horaFin.length === 5 ? `${s.horaFin}:00` : s.horaFin
+        }))
+        await createSchedulesBatch({
+          grupoId: Number(groupId),
+          slots: slotsPayload
+        })
+      } else if (payload.dia && payload.horaInicio && payload.horaFin) {
+        await createSchedule({
+          grupoId: Number(groupId),
+          dia: payload.dia,
+          horaInicio: payload.horaInicio.length === 5 ? `${payload.horaInicio}:00` : payload.horaInicio,
+          horaFin: payload.horaFin.length === 5 ? `${payload.horaFin}:00` : payload.horaFin
+        })
+      }
     }
 
     showToast('¡Nuevo grupo agregado con éxito al taller!')
@@ -306,11 +328,30 @@ async function handleCreateAgeCategory(payload) {
   }
 }
 
-async function handleUpdateCourseName({ id, nombre }) {
+async function handleUpdateCourseCharacteristics(payload) {
   isSaving.value = true
   try {
-    await updateCourse(id, { nombre })
-    showToast('Nombre del taller actualizado.')
+    await updateCourse(payload.id, { nombre: payload.nombre })
+
+    if (payload.tipoOferta && payload.fechaInicio && payload.fechaFin) {
+      if (payload.ofertaId) {
+        await updateOffer(payload.ofertaId, {
+          cursoId: Number(payload.id),
+          tipo: payload.tipoOferta,
+          fechaInicio: payload.fechaInicio,
+          fechaFin: payload.fechaFin
+        })
+      } else {
+        await createOffer({
+          cursoId: Number(payload.id),
+          tipo: payload.tipoOferta,
+          fechaInicio: payload.fechaInicio,
+          fechaFin: payload.fechaFin
+        })
+      }
+    }
+
+    showToast('¡Características del taller actualizadas exitosamente!')
     showEditCourseModal.value = false
     await loadAllData(true)
   } catch (err) {
@@ -327,7 +368,7 @@ async function handleUpdateCourseName({ id, nombre }) {
     <div class="page-title">
       <div class="title-with-icon">
         <div class="title-icon">
-          <BookOpen :size="28" />
+          <BookOpen :size="24" :stroke-width="2" />
         </div>
         <div>
           <h1>Talleres</h1>
@@ -409,6 +450,10 @@ async function handleUpdateCourseName({ id, nombre }) {
       :is-saving="isSaving"
       :group="selectedGroupForSchedule"
       :course-name="selectedCourseNameForSchedule"
+      :docentes="data.docentes || []"
+      :asignaciones-docentes="data.asignacionesDocentes || []"
+      :horarios="data.horarios || []"
+      :grupos="data.grupos || []"
       @close="showScheduleModal = false"
       @save="handleSaveScheduleBatch"
     />
@@ -438,7 +483,7 @@ async function handleUpdateCourseName({ id, nombre }) {
       :is-saving="isSaving"
       :course="selectedCourseForEdit"
       @close="showEditCourseModal = false"
-      @save="handleUpdateCourseName"
+      @save="handleUpdateCourseCharacteristics"
     />
   </div>
 </template>

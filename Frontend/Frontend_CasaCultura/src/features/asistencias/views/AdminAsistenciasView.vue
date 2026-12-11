@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   UserCheck,
   CalendarCheck2,
@@ -8,7 +9,8 @@ import {
   Download,
   Calendar,
   Filter,
-  BookOpen
+  BookOpen,
+  QrCode
 } from 'lucide-vue-next'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
 import AsistenciaStatsBanner from '../components/AsistenciaStatsBanner.vue'
@@ -19,6 +21,7 @@ import {
   generateAbsences
 } from '../../../services/superAdminService.js'
 
+const router = useRouter()
 const { data, showToast, loadAllData, exportToCsv } = useAdminData()
 
 const search = ref('')
@@ -137,7 +140,7 @@ function handleExport() {
     <div class="page-title">
       <div class="title-with-icon">
         <div class="title-icon">
-          <UserCheck :size="28" />
+          <UserCheck :size="24" :stroke-width="2" />
         </div>
         <div>
           <h1>Asistencias</h1>
@@ -146,6 +149,16 @@ function handleExport() {
       </div>
 
       <div class="header-actions-group">
+        <button
+          type="button"
+          class="secondary-button qr-scanner-btn"
+          title="Abrir terminal de asistencia QR (Lector USB y Cámara de respaldo)"
+          @click="router.push('/asistencia/escaner-qr-respaldo')"
+        >
+          <QrCode :size="16" />
+          <span>Terminal Lector QR</span>
+        </button>
+
         <button class="secondary-button" @click="handleGenerateDailyAbsences">
           <CalendarCheck2 :size="16" />
           Generar Faltas de Hoy
@@ -180,24 +193,24 @@ function handleExport() {
             <input
               v-model="attendanceDateFilter"
               type="date"
-              class="date-filter-input"
+              class="date-input"
+              title="Filtrar por fecha específica"
             />
           </div>
 
           <div class="filter-pill-select">
             <Filter :size="15" />
-            <select v-model="attendanceStatusFilter">
+            <select v-model="attendanceStatusFilter" class="status-select">
               <option value="ALL">Todos los Estados</option>
-              <option value="PRESENTE">Presente</option>
-              <option value="RETARDO">Retardo</option>
-              <option value="FALTA">Falta</option>
-              <option value="JUSTIFICADA">Justificada</option>
+              <option value="PRESENTE">Asistencias (Presentes)</option>
+              <option value="RETARDO">Retardos</option>
+              <option value="FALTA">Faltas</option>
             </select>
           </div>
 
           <div class="filter-pill-select">
             <BookOpen :size="15" />
-            <select v-model="attendanceCourseFilter">
+            <select v-model="attendanceCourseFilter" class="status-select">
               <option value="ALL">Todos los Talleres</option>
               <option v-for="c in data.cursos" :key="c.id" :value="c.id">
                 {{ c.nombre }}
@@ -205,27 +218,62 @@ function handleExport() {
             </select>
           </div>
 
-          <button class="export-button" @click="handleExport">
+          <button
+            class="secondary-button export-btn"
+            title="Exportar asistencias a CSV"
+            @click="handleExport"
+          >
             <Download :size="16" />
-            Exportar Lista
+            <span>Exportar CSV</span>
           </button>
         </div>
       </div>
 
-      <!-- Asistencia Table Component -->
+      <!-- Attendance Table -->
       <AsistenciaTable :asistencias="filteredAsistencias" />
     </div>
 
-    <!-- Asistencia Form Modal Component -->
+    <!-- Attendance Modal Form -->
     <AsistenciaFormModal
-      :show="showModal"
+      v-if="showModal"
       :is-saving="isSaving"
-      :inscripciones="data.inscripciones || []"
-      :alumnos="data.alumnos || []"
-      :grupos="data.grupos || []"
-      :horarios="data.horarios || []"
       @close="showModal = false"
       @save="handleSaveAttendance"
     />
   </div>
 </template>
+
+<style scoped>
+.date-input {
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+  color: #1e293b;
+  outline: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.status-select {
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+  color: #1e293b;
+  outline: none;
+  cursor: pointer;
+}
+
+.qr-scanner-btn {
+  background: #eff6ff !important;
+  color: #1d4ed8 !important;
+  border-color: #bfdbfe !important;
+  font-weight: 700 !important;
+}
+
+.qr-scanner-btn:hover {
+  background: #dbeafe !important;
+  border-color: #93c5fd !important;
+}
+</style>

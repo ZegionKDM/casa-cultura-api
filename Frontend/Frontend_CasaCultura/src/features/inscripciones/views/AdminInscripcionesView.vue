@@ -9,12 +9,15 @@ import {
   BookOpen
 } from 'lucide-vue-next'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
+import { confirmAction } from '../../../composables/useConfirmDialog.js'
 import InscripcionStatsBanner from '../components/InscripcionStatsBanner.vue'
 import InscripcionTable from '../components/InscripcionTable.vue'
 import InscripcionFormModal from '../components/InscripcionFormModal.vue'
 import {
   createEnrollment,
-  deactivateEnrollment
+  createEnrollmentsBatch,
+  deactivateEnrollment,
+  deleteEnrollment
 } from '../../../services/superAdminService.js'
 
 const { data, showToast, loadAllData, exportToCsv } = useAdminData()
@@ -79,8 +82,14 @@ const filteredInscripciones = computed(() => {
 async function handleCreateEnrollment(payload) {
   isSaving.value = true
   try {
-    await createEnrollment(payload)
-    showToast('Inscripción registrada correctamente.')
+    if (payload.alumnoIds && payload.alumnoIds.length > 1) {
+      await createEnrollmentsBatch(payload)
+      showToast(`¡Se inscribieron exitosamente ${payload.alumnoIds.length} alumnos al grupo!`)
+    } else {
+      const alumnoId = payload.alumnoIds ? payload.alumnoIds[0] : payload.alumnoId
+      await createEnrollment({ alumnoId, grupoId: payload.grupoId })
+      showToast('Inscripción registrada correctamente.')
+    }
     showModal.value = false
     await loadAllData(true)
   } catch (err) {
@@ -91,13 +100,39 @@ async function handleCreateEnrollment(payload) {
 }
 
 async function handleDeactivateEnrollment(id) {
-  if (!confirm('¿Estás seguro de dar de baja esta inscripción?')) return
+  const confirmed = await confirmAction({
+    title: 'Baja de Inscripción',
+    message: '¿Estás seguro de dar de baja esta inscripción?',
+    confirmText: 'Dar de baja',
+    cancelText: 'Cancelar',
+    variant: 'danger'
+  })
+  if (!confirmed) return
   try {
     await deactivateEnrollment(id)
     showToast('Inscripción dada de baja correctamente.')
     await loadAllData(true)
   } catch (err) {
     showToast(err.message || 'Error al dar de baja la inscripción', 'error')
+  }
+}
+
+async function handleDeleteEnrollment(item) {
+  const nombre = item.alumno || 'este alumno'
+  const confirmed = await confirmAction({
+    title: 'Eliminar Inscripción',
+    message: `¿Estás seguro de eliminar permanentemente la inscripción de ${nombre}? Se eliminará del grupo y se removerán los registros asociados.`,
+    confirmText: 'Eliminar inscripción',
+    cancelText: 'Cancelar',
+    variant: 'danger'
+  })
+  if (!confirmed) return
+  try {
+    await deleteEnrollment(item.id)
+    showToast('Inscripción eliminada correctamente.')
+    await loadAllData(true)
+  } catch (err) {
+    showToast(err.message || 'Error al eliminar la inscripción', 'error')
   }
 }
 
@@ -121,7 +156,7 @@ function handleExport() {
     <div class="page-title">
       <div class="title-with-icon">
         <div class="title-icon">
-          <ClipboardList :size="28" />
+          <ClipboardList :size="24" :stroke-width="2" />
         </div>
         <div>
           <h1>Inscripciones</h1>
@@ -184,6 +219,7 @@ function handleExport() {
       <InscripcionTable
         :inscripciones="filteredInscripciones"
         @deactivate="handleDeactivateEnrollment"
+        @delete="handleDeleteEnrollment"
       />
     </div>
 

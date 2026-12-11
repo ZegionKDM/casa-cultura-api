@@ -3,9 +3,11 @@ package CasaCulturaAPI.config;
 import CasaCulturaAPI.shared.entity.EstadoRegistro;
 import CasaCulturaAPI.feature.auth.repository.UsuarioRepository;
 import CasaCulturaAPI.security.JwtAuthenticationFilter;
+import CasaCulturaAPI.security.RateLimitFilter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.userdetails.User;
@@ -26,20 +28,28 @@ import org.springframework.http.HttpStatus;
 public class SecurityConfig {
     private final UsuarioRepository usuarioRepository;
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final RateLimitFilter rateLimitFilter;
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http.csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/", "/health", "/actuator/health", "/api/v1/auth/login", "/error", "/uploads/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/", "/health", "/actuator/health", "/uploads/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/auth/login", "/api/v1/asistencias/qr").permitAll()
+                        .requestMatchers("/error").permitAll()
+                        .requestMatchers("/api/ai/**").hasAnyRole("SUPER_ADMIN", "SUPERVISOR")
+                        .requestMatchers("/api/admin/**", "/api/v1/admin/**").hasRole("SUPER_ADMIN")
+                        .requestMatchers("/api/v1/portal/alumno/**").hasRole("ALUMNO")
+                        .requestMatchers("/api/v1/portal/docente/**").hasAnyRole("DOCENTE", "SUPER_ADMIN", "ADMIN")
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED))
                         .accessDeniedHandler(new AccessDeniedHandlerImpl()))
                 .httpBasic(httpBasic -> httpBasic.disable())
                 .formLogin(form -> form.disable())
-                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(rateLimitFilter, JwtAuthenticationFilter.class);
         return http.build();
     }
 

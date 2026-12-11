@@ -13,23 +13,18 @@ import CasaCulturaAPI.feature.catalogo.repository.*;
 import CasaCulturaAPI.feature.docentes.repository.*;
 import CasaCulturaAPI.feature.inscripciones.repository.*;
 import CasaCulturaAPI.feature.pagos.repository.*;
-import CasaCulturaAPI.feature.alumnos.repository.*;
-import CasaCulturaAPI.feature.asistencias.repository.*;
-import CasaCulturaAPI.feature.auth.repository.*;
-import CasaCulturaAPI.feature.catalogo.repository.*;
-import CasaCulturaAPI.feature.docentes.repository.*;
-import CasaCulturaAPI.feature.inscripciones.repository.*;
-import CasaCulturaAPI.feature.pagos.repository.*;
-import CasaCulturaAPI.feature.asistencias.service.AsistenciaService;
 import CasaCulturaAPI.util.CredentialHash;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.DayOfWeek;
 import java.time.LocalDateTime;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -48,30 +43,162 @@ public class AsistenciaServiceImpl implements AsistenciaService {
     @Transactional
     public AsistenciaResponse registrarPorQr(AsistenciaQrRequest request) {
         LocalDateTime now = LocalDateTime.now();
-        Alumno alumno = alumnoRepository.findByQrCredentialHashAndEstado(
-                        CredentialHash.sha256(request.getCredential()), EstadoRegistro.ACTIVO)
-                .orElseThrow(() -> new ResourceNotFoundException("Credencial QR inválida o inactiva."));
+        LocalTime currentTime = now.toLocalTime();
+        DayOfWeek currentDay = now.getDayOfWeek();
 
-        for (Inscripcion inscripcion : inscripcionRepository.findByAlumnoAndEstado(alumno, EstadoInscripcion.ACTIVA)) {
-            var horarios = horarioRepository.findByGrupoAndDiaAndHoraInicioLessThanEqualAndHoraFinGreaterThan(
-                    inscripcion.getGrupo(), now.getDayOfWeek(), now.toLocalTime(), now.toLocalTime());
-            if (horarios.isEmpty()) {
-                continue;
-            }
-            Horario horario = horarios.getFirst();
-            var existing = asistenciaRepository.findByInscripcionAndHorarioAndFecha(
-                    inscripcion, horario, now.toLocalDate());
-            Asistencia asistencia = existing.orElseGet(() -> asistenciaRepository.save(Asistencia.builder()
-                            .inscripcion(inscripcion)
-                            .horario(horario)
-                            .fecha(now.toLocalDate())
-                            .horaRegistro(now)
-                            .estado(now.toLocalTime().isAfter(horario.getHoraInicio().plusMinutes(15))
-                                    ? EstadoAsistencia.RETARDO : EstadoAsistencia.PRESENTE)
-                            .build()));
-            return toResponse(asistencia);
+        String rawCredential = request.getCredential() != null ? request.getCredential().trim() : "";
+        if (rawCredential.isEmpty()) {
+            throw new IllegalArgumentException("La credencial QR es obligatoria.");
         }
-        throw new IllegalArgumentException("No existe un horario activo para la credencial en este momento.");
+
+        // 1. Validar existencia del alumno por matrícula (directo) o hash de credencial
+        Optional<Alumno> alumnoOpt = alumnoRepository.findByMatriculaIgnoreCaseAndEstado(rawCredential, EstadoRegistro.ACTIVO);
+        if (alumnoOpt.isEmpty()) {
+            alumnoOpt = alumnoRepository.findByQrCredentialHashAndEstado(
+                    CredentialHash.sha256(rawCredential.toUpperCase()), EstadoRegistro.ACTIVO);
+        }
+        if (alumnoOpt.isEmpty()) {
+            alumnoOpt = alumnoRepository.findByQrCredentialHashAndEstado(
+                    CredentialHash.sha256(rawCredential), EstadoRegistro.ACTIVO);
+        }
+        if (alumnoOpt.isEmpty()) {
+            alumnoOpt = alumnoRepository.findByQrCredentialHashAndEstado(rawCredential, EstadoRegistro.ACTIVO);
+        }
+
+        if (alumnoOpt.isEmpty()) {
+            Optional<Alumno> inactivoOpt = alumnoRepository.findByMatriculaIgnoreCase(rawCredential);
+            if (inactivoOpt.isPresent()) {
+                throw new IllegalArgumentException("El alumno(a) con matrícula '" + rawCredential + "' no cuenta con estatus ACTIVO (Estado: " + inactivoOpt.get().getEstado() + ").");
+            }
+            throw new ResourceNotFoundException("Credencial QR o matrícula '" + rawCredential + "' no encontrada en el sistema.");
+        }
+
+        Alumno alumno = alumnoOpt.get();
+
+        // Auto-sincronización defensiva del hash de credencial si era divergente o nulo
+        String expectedHash = CredentialHash.sha256(alumno.getMatricula().toUpperCase());
+        if (alumno.getQrCredentialHash() == null || !alumno.getQrCredentialHash().equals(expectedHash)) {
+            alumno.setQrCredentialHash(expectedHash);
+            alumnoRepository.save(alumno);
+        }
+
+        List<Inscripcion> inscripciones = inscripcionRepository.findByAlumnoAndEstado(alumno, EstadoInscripcion.ACTIVA);
+        String nombreAlumno = getNombreCompleto(alumno.getPersona(), alumno.getMatricula());
+
+        if (inscripciones.isEmpty()) {
+            throw new IllegalArgumentException("El alumno(a) " + nombreAlumno + " no cuenta con inscripciones activas en el ciclo actual.");
+        }
+
+        // Buscar si existe algún horario correspondiente a hoy donde el alumno pueda checar asistencia.
+        // Ventana de registro: desde 30 minutos antes de horaInicio hasta horaFin.
+        Horario matchedHorario = null;
+        Inscripcion matchedInscripcion = null;
+
+        List<String> horariosHoyDesc = new ArrayList<>();
+        List<String> diasConClase = new ArrayList<>();
+
+        for (Inscripcion inscripcion : inscripciones) {
+            List<Horario> horariosGrupo = horarioRepository.findByGrupoId(inscripcion.getGrupo().getId());
+            for (Horario h : horariosGrupo) {
+                String diaEs = traducirDia(h.getDia());
+                if (!diasConClase.contains(diaEs)) {
+                    diasConClase.add(diaEs);
+                }
+
+                if (h.getDia() == currentDay) {
+                    String nombreTaller = getNombreTaller(inscripcion.getGrupo());
+                    String rangoHorario = h.getHoraInicio().toString().substring(0, 5) + " a " + h.getHoraFin().toString().substring(0, 5);
+                    horariosHoyDesc.add(nombreTaller + " (" + rangoHorario + ")");
+
+                    // Ventana válida: 30 minutos antes de inicio hasta fin de clase
+                    LocalTime ventanaInicio = h.getHoraInicio().minusMinutes(30);
+                    boolean enVentana = !currentTime.isBefore(ventanaInicio) && !currentTime.isAfter(h.getHoraFin());
+
+                    if (enVentana) {
+                        matchedHorario = h;
+                        matchedInscripcion = inscripcion;
+                        break;
+                    }
+                }
+            }
+            if (matchedHorario != null) {
+                break;
+            }
+        }
+
+        // Si se encontró un horario activo en este momento
+        if (matchedHorario != null) {
+            var existing = asistenciaRepository.findByInscripcionAndHorarioAndFecha(
+                    matchedInscripcion, matchedHorario, now.toLocalDate());
+
+            if (existing.isPresent()) {
+                AsistenciaResponse resp = toResponse(existing.get());
+                resp.setYaRegistrado(true);
+                resp.setMensaje("El alumno(a) " + nombreAlumno + " ya cuenta con asistencia registrada hoy en " + resp.getGrupo() + ".");
+                return resp;
+            }
+
+            // Regla de Retardo: si llega después de 15 minutos de la hora de inicio del taller
+            boolean esRetardo = currentTime.isAfter(matchedHorario.getHoraInicio().plusMinutes(15));
+            EstadoAsistencia estado = esRetardo ? EstadoAsistencia.RETARDO : EstadoAsistencia.PRESENTE;
+
+            Asistencia nueva = Asistencia.builder()
+                    .inscripcion(matchedInscripcion)
+                    .horario(matchedHorario)
+                    .fecha(now.toLocalDate())
+                    .horaRegistro(now)
+                    .estado(estado)
+                    .build();
+
+            Asistencia guardada = asistenciaRepository.save(nueva);
+            AsistenciaResponse resp = toResponse(guardada);
+            resp.setYaRegistrado(false);
+            resp.setMensaje(esRetardo
+                    ? "Retardo registrado para " + nombreAlumno + " (llegada después de 15 min de tolerancia)."
+                    : "¡Asistencia puntual registrada exitosamente para " + nombreAlumno + "!");
+            return resp;
+        }
+
+        // Si no se encontró horario activo en este momento, retornar error descriptivo (HTTP 400 Bad Request)
+        String diaHoyEs = traducirDia(currentDay);
+        if (!horariosHoyDesc.isEmpty()) {
+            throw new IllegalArgumentException("Fuera de horario para " + nombreAlumno + ". Sus clases de hoy (" + diaHoyEs + ") son: " +
+                    String.join(", ", horariosHoyDesc) + " (entrada permitida desde 30 min antes).");
+        } else if (!diasConClase.isEmpty()) {
+            throw new IllegalArgumentException("Sin clase programada hoy para " + nombreAlumno + ". Sus talleres tienen clase los días: " +
+                    String.join(", ", diasConClase) + ", pero hoy es " + diaHoyEs + ".");
+        } else {
+            throw new IllegalArgumentException("Los talleres en los que está inscrito(a) " + nombreAlumno + " no tienen horarios asignados actualmente.");
+        }
+    }
+
+    private String getNombreTaller(Grupo grupo) {
+        if (grupo == null) return "Taller Cultural";
+        if (grupo.getOferta() != null && grupo.getOferta().getCurso() != null) {
+            return grupo.getOferta().getCurso().getNombre();
+        }
+        return grupo.getNombreGrupo() != null ? grupo.getNombreGrupo() : "Taller Cultural";
+    }
+
+    private String traducirDia(DayOfWeek d) {
+        return switch (d) {
+            case MONDAY -> "Lunes";
+            case TUESDAY -> "Martes";
+            case WEDNESDAY -> "Miércoles";
+            case THURSDAY -> "Jueves";
+            case FRIDAY -> "Viernes";
+            case SATURDAY -> "Sábado";
+            case SUNDAY -> "Domingo";
+        };
+    }
+
+    private String getNombreCompleto(Persona persona, String fallback) {
+        if (persona == null) return fallback;
+        String nombre = persona.getNombre() != null ? persona.getNombre() : "";
+        String ap = persona.getApellidoPaterno() != null ? persona.getApellidoPaterno() : "";
+        String am = persona.getApellidoMaterno() != null ? persona.getApellidoMaterno() : "";
+        String completo = (nombre + " " + ap + " " + am).trim();
+        return completo.isEmpty() ? fallback : completo;
     }
 
     @Override
@@ -190,6 +317,7 @@ public class AsistenciaServiceImpl implements AsistenciaService {
                 .fecha(asistencia.getFecha())
                 .horaRegistro(asistencia.getHoraRegistro())
                 .estado(asistencia.getEstado())
+                .yaRegistrado(false)
                 .build();
     }
 }
