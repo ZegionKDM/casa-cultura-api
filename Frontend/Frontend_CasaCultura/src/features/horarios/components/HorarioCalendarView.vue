@@ -4,6 +4,7 @@ import {
   Plus,
   Clock,
   UserCheck,
+  Pencil,
   Trash2
 } from 'lucide-vue-next'
 
@@ -14,7 +15,7 @@ defineProps({
   }
 })
 
-const emit = defineEmits(['add-day', 'delete-schedule'])
+const emit = defineEmits(['add-day', 'edit-schedule', 'delete-schedule'])
 </script>
 
 <template>
@@ -79,14 +80,26 @@ const emit = defineEmits(['add-day', 'delete-schedule'])
               <span>{{ session.docenteName }}</span>
             </div>
 
-            <button
-              type="button"
-              class="session-delete-btn"
-              title="Eliminar este horario"
-              @click="emit('delete-schedule', session.id, `${session.nombreCurso} - ${session.diaTexto} ${session.rangoHorario}`)"
-            >
-              <Trash2 :size="13" />
-            </button>
+            <div class="session-card-actions" style="display: inline-flex; align-items: center; gap: 4px;">
+              <button
+                type="button"
+                class="session-delete-btn"
+                title="Editar este horario"
+                aria-label="Editar horario"
+                @click="emit('edit-schedule', session)"
+              >
+                <Pencil :size="13" />
+              </button>
+              <button
+                type="button"
+                class="session-delete-btn"
+                title="Eliminar este horario"
+                aria-label="Eliminar horario"
+                @click="emit('delete-schedule', session.id, `${session.nombreCurso} - ${session.diaTexto} ${session.rangoHorario}`)"
+              >
+                <Trash2 :size="13" />
+              </button>
+            </div>
           </div>
         </div>
 

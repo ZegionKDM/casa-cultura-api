@@ -48,7 +48,7 @@ watch(
       ...selectedCredential.value,
       ...fresh,
       nombreCompleto: `${fresh.nombre} ${fresh.apellidoPaterno || ''} ${fresh.apellidoMaterno || ''}`.trim(),
-      qrCredential: fresh.qrCredential || fresh.matricula || `ALU-${fresh.id}`,
+      qrCredential: String(fresh.qrCredential || fresh.matricula || '').trim(),
       vigencia: selectedCredential.value.vigencia || calculateVigencia()
     }
   }
@@ -91,7 +91,7 @@ function openSingleCredential(alumno) {
   selectedCredential.value = {
     ...alumno,
     nombreCompleto: `${alumno.nombre} ${alumno.apellidoPaterno || ''} ${alumno.apellidoMaterno || ''}`.trim(),
-    qrCredential: alumno.qrCredential || alumno.matricula || `ALU-${alumno.id}`,
+    qrCredential: String(alumno.qrCredential || alumno.matricula || '').trim(),
     vigencia: calculateVigencia()
   }
   showSingleModal.value = true

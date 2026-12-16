@@ -12,7 +12,8 @@ import {
   GraduationCap,
   AlertCircle,
   FolderPlus,
-  Eye
+  Eye,
+  Trash2
 } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -28,6 +29,8 @@ const emit = defineEmits([
   'view-group',
   'edit-course',
   'add-schedule',
+  'edit-schedule',
+  'delete-schedule',
   'assign-teacher'
 ])
 
@@ -303,10 +306,33 @@ function getGroupTeachers(group) {
                 <div
                   v-for="sched in group.horariosList"
                   :key="sched.id"
-                  class="schedule-tag"
+                  class="schedule-tag schedule-tag-row"
+                  :data-schedule-id="sched.id"
                 >
-                  <Clock :size="12" />
-                  <span><strong>{{ formatDay(sched.dia) }}:</strong> {{ formatTime(sched.horaInicio) }} - {{ formatTime(sched.horaFin) }}</span>
+                  <div class="schedule-tag-info">
+                    <Clock :size="12" />
+                    <span><strong>{{ formatDay(sched.dia) }}:</strong> {{ formatTime(sched.horaInicio) }} - {{ formatTime(sched.horaFin) }}</span>
+                  </div>
+                  <div class="schedule-tag-actions">
+                    <button
+                      type="button"
+                      class="schedule-row-btn edit"
+                      :title="`Editar horario (${formatDay(sched.dia)} ${formatTime(sched.horaInicio)} - ${formatTime(sched.horaFin)})`"
+                      aria-label="Editar horario"
+                      @click.stop="emit('edit-schedule', sched, group, course.nombre)"
+                    >
+                      <Pencil :size="12" />
+                    </button>
+                    <button
+                      type="button"
+                      class="schedule-row-btn delete"
+                      :title="`Eliminar horario (${formatDay(sched.dia)} ${formatTime(sched.horaInicio)} - ${formatTime(sched.horaFin)})`"
+                      aria-label="Eliminar horario"
+                      @click.stop="emit('delete-schedule', sched, group, course.nombre)"
+                    >
+                      <Trash2 :size="12" />
+                    </button>
+                  </div>
                 </div>
               </div>
               <div
@@ -469,6 +495,75 @@ function getGroupTeachers(group) {
   display: flex;
   flex-direction: column;
   gap: 7px;
+}
+
+.schedule-tag-row {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.schedule-tag-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.schedule-tag-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.schedule-row-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary, #64748b);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.schedule-row-btn.edit:hover {
+  background: rgba(99, 102, 241, 0.12);
+  border-color: rgba(99, 102, 241, 0.3);
+  color: #4f46e5;
+}
+
+.schedule-row-btn.delete:hover {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #dc2626;
+}
+
+:global([data-theme="dark"]) .schedule-row-btn {
+  color: #94a3b8;
+}
+
+:global([data-theme="dark"]) .schedule-row-btn.edit:hover {
+  background: rgba(129, 140, 248, 0.2);
+  border-color: rgba(129, 140, 248, 0.35);
+  color: #a5b4fc;
+}
+
+:global([data-theme="dark"]) .schedule-row-btn.delete:hover {
+  background: rgba(248, 113, 113, 0.2);
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fca5a5;
+}
+
+:global([data-theme="salmon"]) .schedule-row-btn.edit:hover {
+  background: rgba(217, 95, 75, 0.14);
+  border-color: rgba(217, 95, 75, 0.35);
+  color: #b44634;
 }
 
 .group-card-footer-actions {

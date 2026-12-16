@@ -46,26 +46,31 @@ watch(
   () => props.credentialInfo,
   async (newInfo) => {
     photoLoadError.value = false
-    if (newInfo) {
-      selectedVigencia.value = calculateDefaultVigencia(newInfo)
-      // Generar código QR único para la credencial
-      const payload = newInfo.qrCredential || newInfo.matricula || `ALU-${newInfo.id}`
-      try {
-        qrDataUrl.value = await QRCode.toDataURL(payload, {
-          width: 140,
-          margin: 1,
-          color: {
-            dark: '#0f172a',
-            light: '#ffffff'
-          }
-        })
-      } catch (err) {
-        console.error('Error generando QR para credencial:', err)
-        qrDataUrl.value = ''
-      }
+    if (!newInfo) {
+      qrDataUrl.value = ''
+      return
+    }
+    selectedVigencia.value = calculateDefaultVigencia(newInfo)
+    const payload = String(newInfo.qrCredential || newInfo.matricula || '').trim()
+    if (!payload) {
+      qrDataUrl.value = ''
+      return
+    }
+    try {
+      qrDataUrl.value = await QRCode.toDataURL(payload, {
+        width: 140,
+        margin: 1,
+        color: {
+          dark: '#0f172a',
+          light: '#ffffff'
+        }
+      })
+    } catch (err) {
+      console.error('Error generando QR para credencial:', err)
+      qrDataUrl.value = ''
     }
   },
-  { immediate: true }
+  { immediate: true, deep: true }
 )
 
 </script>

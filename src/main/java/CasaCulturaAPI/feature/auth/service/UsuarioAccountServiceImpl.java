@@ -118,7 +118,7 @@ public class UsuarioAccountServiceImpl implements UsuarioAccountService {
                 if (alumnoRepository.existsByMatriculaIgnoreCase(matricula)) {
                     matricula = calcularSiguienteMatriculaAlumno();
                 }
-                String credential = UUID.randomUUID().toString();
+                String credential = matricula.trim().toUpperCase(Locale.ROOT);
                 alumnoRepository.save(Alumno.builder()
                         .persona(persona)
                         .matricula(matricula)

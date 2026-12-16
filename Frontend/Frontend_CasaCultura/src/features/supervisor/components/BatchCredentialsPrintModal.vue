@@ -58,6 +58,7 @@ const paperSize = ref(FACTORY_CREDENTIAL_TEMPLATE_DEFAULTS.paperSize) // 'letter
 const selectedVigencia = ref('')
 const selectedAlumnoIds = ref([])
 const qrMap = ref({})
+const qrPayloadByStudentId = ref({})
 const filterSearch = ref('')
 const isPrinting = ref(false)
 const templateFeedback = ref(null) // { type: 'success' | 'error', text: string }
@@ -128,9 +129,15 @@ watch(
 
 async function generateAllQrs() {
   const newQrMap = { ...qrMap.value }
+  const nextPayloads = { ...qrPayloadByStudentId.value }
   for (const alumno of props.alumnos) {
-    if (newQrMap[alumno.id]) continue
-    const payload = alumno.qrCredential || alumno.matricula || `ALU-${alumno.id}`
+    const payload = String(alumno.qrCredential || alumno.matricula || '').trim()
+    if (!payload) {
+      newQrMap[alumno.id] = ''
+      nextPayloads[alumno.id] = ''
+      continue
+    }
+    if (newQrMap[alumno.id] && nextPayloads[alumno.id] === payload) continue
     try {
       newQrMap[alumno.id] = await QRCode.toDataURL(payload, {
         width: 160,
@@ -140,12 +147,14 @@ async function generateAllQrs() {
           light: '#ffffff'
         }
       })
+      nextPayloads[alumno.id] = payload
     } catch (err) {
       console.error('Error generando QR para alumno', alumno.id, err)
       newQrMap[alumno.id] = ''
     }
   }
   qrMap.value = newQrMap
+  qrPayloadByStudentId.value = nextPayloads
 }
 
 const filteredAlumnos = computed(() => {

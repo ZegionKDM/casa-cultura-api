@@ -149,21 +149,23 @@ const selectedVigencia = ref(calculateDefaultVigencia())
 watch(
   () => student.value,
   async (newStudent) => {
-    if (newStudent) {
-      const payload = newStudent.qrCredential || newStudent.matricula || `ALU-${newStudent.id || '2026'}`
-      try {
-        qrDataUrl.value = await QRCode.toDataURL(payload, {
-          width: 140,
-          margin: 1,
-          color: {
-            dark: '#0f172a',
-            light: '#ffffff'
-          }
-        })
-      } catch (err) {
-        console.error('Error generando QR para credencial de alumno:', err)
-        qrDataUrl.value = ''
-      }
+    const payload = String(newStudent?.qrCredential || newStudent?.matricula || '').trim()
+    if (!payload) {
+      qrDataUrl.value = ''
+      return
+    }
+    try {
+      qrDataUrl.value = await QRCode.toDataURL(payload, {
+        width: 140,
+        margin: 1,
+        color: {
+          dark: '#0f172a',
+          light: '#ffffff'
+        }
+      })
+    } catch (err) {
+      console.error('Error generando QR para credencial de alumno:', err)
+      qrDataUrl.value = ''
     }
   },
   { immediate: true, deep: true }

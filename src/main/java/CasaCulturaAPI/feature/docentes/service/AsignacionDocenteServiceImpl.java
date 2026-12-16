@@ -11,9 +11,11 @@ import CasaCulturaAPI.feature.docentes.repository.AsignacionDocenteRepository;
 import CasaCulturaAPI.feature.docentes.repository.DocenteRepository;
 import CasaCulturaAPI.shared.entity.AsignacionDocente;
 import CasaCulturaAPI.shared.entity.Docente;
+import CasaCulturaAPI.shared.entity.EstadoRegistro;
 import CasaCulturaAPI.shared.entity.Grupo;
 import CasaCulturaAPI.shared.entity.Horario;
 import CasaCulturaAPI.shared.entity.Usuario;
+import CasaCulturaAPI.shared.util.ScheduleFormatUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -207,7 +209,9 @@ public class AsignacionDocenteServiceImpl implements AsignacionDocenteService {
         List<AsignacionDocente> asignacionesDocente = repository.findByDocenteOrderByFechaInicioDesc(docente);
         Set<Grupo> otrosGrupos = new LinkedHashSet<>();
         for (AsignacionDocente a : asignacionesDocente) {
-            if (a.getGrupo() == null || a.getGrupo().getId().equals(grupo.getId())) {
+            if (a.getGrupo() == null
+                    || a.getGrupo().getId().equals(grupo.getId())
+                    || a.getGrupo().getEstado() == EstadoRegistro.INACTIVO) {
                 continue;
             }
             if (periodosSeTraslapan(a.getFechaInicio(), a.getFechaFin(), reqInicio, reqFin)) {
@@ -215,7 +219,7 @@ public class AsignacionDocenteServiceImpl implements AsignacionDocenteService {
             }
         }
         for (Grupo g : grupoRepository.findByDocentesId(docente.getId())) {
-            if (!g.getId().equals(grupo.getId())) {
+            if (!g.getId().equals(grupo.getId()) && g.getEstado() != EstadoRegistro.INACTIVO) {
                 otrosGrupos.add(g);
             }
         }
@@ -230,15 +234,13 @@ public class AsignacionDocenteServiceImpl implements AsignacionDocenteService {
                 if (hG.getDia().equals(hO.getDia())
                         && hG.getHoraInicio().isBefore(hO.getHoraFin())
                         && hG.getHoraFin().isAfter(hO.getHoraInicio())) {
-                    String docenteNombre = (docente.getPersona() != null)
-                            ? (docente.getPersona().getNombre() + " " + (docente.getPersona().getApellidoPaterno() != null ? docente.getPersona().getApellidoPaterno() : "")).trim()
-                            : "el docente";
+                    String docenteNombre = ScheduleFormatUtils.formatDocenteNombre(docente);
                     throw new IllegalArgumentException(String.format(
-                            "Conflicto de horario: El docente %s ya tiene una clase programada el día %s de %s a %s en el grupo '%s'. Un mismo docente no puede dar clases en la misma hora.",
+                            "Conflicto de horario: El docente %s ya tiene clase el %s de %s a %s en el grupo '%s'. Un mismo docente no puede impartir clases simultáneas en dos grupos.",
                             docenteNombre,
-                            hO.getDia(),
-                            hO.getHoraInicio(),
-                            hO.getHoraFin(),
+                            ScheduleFormatUtils.formatDiaEs(hO.getDia()),
+                            ScheduleFormatUtils.formatHora(hO.getHoraInicio()),
+                            ScheduleFormatUtils.formatHora(hO.getHoraFin()),
                             hO.getGrupo() != null ? hO.getGrupo().getNombreGrupo() : "otro grupo"
                     ));
                 }

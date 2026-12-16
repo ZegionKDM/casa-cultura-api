@@ -120,7 +120,7 @@ public class AlumnoServiceImpl implements AlumnoService {
                 .curp(curp)
                 .fotoUrl(request.getFotoUrl())
                 .build());
-        String credential = UUID.randomUUID().toString();
+        String credential = canonicalQrCredential(matricula);
         Alumno alumno = alumnoRepository.save(Alumno.builder()
                 .persona(persona)
                 .matricula(matricula)
@@ -320,7 +320,7 @@ public class AlumnoServiceImpl implements AlumnoService {
                             .curp(curp)
                             .build());
 
-                    String credential = UUID.randomUUID().toString();
+                    String credential = canonicalQrCredential(matricula);
                     Alumno alumno = alumnoRepository.save(Alumno.builder()
                             .persona(persona)
                             .matricula(matricula)
@@ -403,11 +403,17 @@ public class AlumnoServiceImpl implements AlumnoService {
     @Transactional
     public AlumnoCredentialResponse regenerarCredential(Long id) {
         Alumno alumno = find(id);
-        String credential = UUID.randomUUID().toString();
-        alumno.setQrCredentialHash(CredentialHash.sha256(credential));
-        Alumno saved = alumnoRepository.save(alumno);
+        if (alumno.getMatricula() == null || alumno.getMatricula().isBlank()) {
+            alumno.setMatricula(calcularSiguienteMatricula());
+        }
+        String credential = canonicalQrCredential(alumno.getMatricula());
+        String expectedHash = CredentialHash.sha256(credential);
+        if (!expectedHash.equals(alumno.getQrCredentialHash())) {
+            alumno.setQrCredentialHash(expectedHash);
+            alumno = alumnoRepository.save(alumno);
+        }
         return AlumnoCredentialResponse.builder()
-                .alumno(toResponse(saved))
+                .alumno(toResponse(alumno))
                 .qrCredential(credential)
                 .build();
     }
@@ -456,6 +462,10 @@ public class AlumnoServiceImpl implements AlumnoService {
         // La matrícula es inmutable: no se permite modificar una vez asignada
         if (alumno.getMatricula() == null || alumno.getMatricula().isBlank()) {
             alumno.setMatricula(calcularSiguienteMatricula());
+        }
+        String expectedQrHash = CredentialHash.sha256(canonicalQrCredential(alumno.getMatricula()));
+        if (!expectedQrHash.equals(alumno.getQrCredentialHash())) {
+            alumno.setQrCredentialHash(expectedQrHash);
         }
 
         Persona persona = alumno.getPersona();
@@ -688,8 +698,13 @@ public class AlumnoServiceImpl implements AlumnoService {
                 .orElseThrow(() -> new ResourceNotFoundException("Alumno no encontrado con ID: " + id));
     }
 
+    private String canonicalQrCredential(String matricula) {
+        return matricula != null ? matricula.trim().toUpperCase(Locale.ROOT) : "";
+    }
+
     private AlumnoResponse toResponse(Alumno alumno) {
         Persona persona = alumno.getPersona();
+        String matricula = alumno.getMatricula();
         return AlumnoResponse.builder()
                 .id(alumno.getId())
                 .personaId(persona.getId())
@@ -702,7 +717,8 @@ public class AlumnoServiceImpl implements AlumnoService {
                 .correo(persona.getCorreo())
                 .curp(persona.getCurp())
                 .fotoUrl(persona.getFotoUrl())
-                .matricula(alumno.getMatricula())
+                .matricula(matricula)
+                .qrCredential(canonicalQrCredential(matricula))
                 .estado(alumno.getEstado() != null ? alumno.getEstado() : EstadoRegistro.ACTIVO)
                 .build();
     }

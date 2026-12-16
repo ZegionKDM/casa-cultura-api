@@ -23,6 +23,7 @@ import CasaCulturaAPI.feature.inscripciones.repository.*;
 import CasaCulturaAPI.feature.pagos.repository.*;
 import CasaCulturaAPI.feature.bitacora.service.BitacoraService;
 import CasaCulturaAPI.feature.catalogo.service.CatalogService;
+import CasaCulturaAPI.shared.util.ScheduleFormatUtils;
 import CasaCulturaAPI.shared.util.WorkshopBillingUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -355,19 +356,28 @@ public class CatalogServiceImpl implements CatalogService {
     }
     @Override @Transactional
     public CatalogResponse crearHorario(HorarioRequest request) {
-        if (!request.getHoraInicio().isBefore(request.getHoraFin())) throw new IllegalArgumentException("La hora de inicio debe ser anterior a la hora de fin.");
-        Grupo grupo = grupoRepository.findById(request.getGrupoId()).orElseThrow(() -> new ResourceNotFoundException("Grupo no encontrado."));
+        if (!request.getHoraInicio().isBefore(request.getHoraFin())) {
+            throw new IllegalArgumentException("La hora de inicio debe ser anterior a la hora de fin.");
+        }
+        Grupo grupo = grupoRepository.findById(request.getGrupoId())
+                .orElseThrow(() -> new ResourceNotFoundException("Grupo no encontrado."));
 
         List<Horario> existentes = horarioRepository.findByGrupoId(grupo.getId());
-        boolean overlap = existentes.stream().anyMatch(h ->
-                h.getDia().equals(request.getDia()) &&
-                request.getHoraInicio().isBefore(h.getHoraFin()) &&
-                request.getHoraFin().isAfter(h.getHoraInicio())
-        );
-        if (overlap) {
+        Horario conflictoGrupo = existentes.stream()
+                .filter(h -> h.getDia().equals(request.getDia())
+                        && request.getHoraInicio().isBefore(h.getHoraFin())
+                        && request.getHoraFin().isAfter(h.getHoraInicio()))
+                .findFirst()
+                .orElse(null);
+        if (conflictoGrupo != null) {
             throw new IllegalArgumentException(String.format(
-                    "El grupo ya cuenta con un horario el día %s que se empalma con %s - %s.",
-                    request.getDia(), request.getHoraInicio(), request.getHoraFin()
+                    "El grupo '%s' ya cuenta con un horario el %s de %s a %s que se empalma con %s - %s.",
+                    grupo.getNombreGrupo(),
+                    ScheduleFormatUtils.formatDiaEs(request.getDia()),
+                    ScheduleFormatUtils.formatHora(conflictoGrupo.getHoraInicio()),
+                    ScheduleFormatUtils.formatHora(conflictoGrupo.getHoraFin()),
+                    ScheduleFormatUtils.formatHora(request.getHoraInicio()),
+                    ScheduleFormatUtils.formatHora(request.getHoraFin())
             ));
         }
 
@@ -375,17 +385,19 @@ public class CatalogServiceImpl implements CatalogService {
 
         Horario saved = horarioRepository.save(Horario.builder().grupo(grupo).dia(request.getDia())
                 .horaInicio(request.getHoraInicio()).horaFin(request.getHoraFin()).build());
+        String diaEs = ScheduleFormatUtils.formatDiaEs(saved.getDia());
+        String rango = ScheduleFormatUtils.formatHora(saved.getHoraInicio()) + " - " + ScheduleFormatUtils.formatHora(saved.getHoraFin());
         bitacoraService.registrarEvento(
                 "HORARIOS",
                 "ASIGNACIÓN DE HORARIO",
                 "CREACION",
                 saved.getId(),
-                saved.getDia() + " · " + saved.getHoraInicio() + " - " + saved.getHoraFin(),
+                diaEs + " · " + rango,
                 "Grupo: " + grupo.getNombreGrupo(),
-                "asignó horario " + saved.getDia() + " (" + saved.getHoraInicio() + " - " + saved.getHoraFin() + ") al grupo " + grupo.getNombreGrupo(),
+                "asignó horario " + diaEs + " (" + rango + ") al grupo " + grupo.getNombreGrupo(),
                 "HOR-#" + saved.getId(),
                 "VIGENTE",
-                Map.of("grupo", grupo.getNombreGrupo(), "dia", saved.getDia().name(), "horaInicio", saved.getHoraInicio().toString(), "horaFin", saved.getHoraFin().toString())
+                Map.of("grupo", grupo.getNombreGrupo(), "dia", saved.getDia().name(), "diaEs", diaEs, "horaInicio", saved.getHoraInicio().toString(), "horaFin", saved.getHoraFin().toString())
         );
         return horario(saved);
     }
@@ -414,7 +426,8 @@ public class CatalogServiceImpl implements CatalogService {
             if (!slot.getHoraInicio().isBefore(slot.getHoraFin())) {
                 throw new IllegalArgumentException(String.format(
                         "La hora de inicio (%s) debe ser anterior a la hora de fin (%s).",
-                        slot.getHoraInicio(), slot.getHoraFin()
+                        ScheduleFormatUtils.formatHora(slot.getHoraInicio()),
+                        ScheduleFormatUtils.formatHora(slot.getHoraFin())
                 ));
             }
             if (slot.getDias() == null || slot.getDias().isEmpty()) {
@@ -422,15 +435,22 @@ public class CatalogServiceImpl implements CatalogService {
             }
 
             for (DayOfWeek dia : slot.getDias()) {
-                boolean overlap = horariosExistentes.stream().anyMatch(h ->
-                        h.getDia().equals(dia) &&
-                        slot.getHoraInicio().isBefore(h.getHoraFin()) &&
-                        slot.getHoraFin().isAfter(h.getHoraInicio())
-                );
-                if (overlap) {
+                String diaEs = ScheduleFormatUtils.formatDiaEs(dia);
+                Horario conflictoGrupo = horariosExistentes.stream()
+                        .filter(h -> h.getDia().equals(dia)
+                                && slot.getHoraInicio().isBefore(h.getHoraFin())
+                                && slot.getHoraFin().isAfter(h.getHoraInicio()))
+                        .findFirst()
+                        .orElse(null);
+                if (conflictoGrupo != null) {
                     throw new IllegalArgumentException(String.format(
-                            "El taller ya cuenta con un horario el día %s que se empalma con %s - %s.",
-                            dia, slot.getHoraInicio(), slot.getHoraFin()
+                            "El grupo '%s' ya cuenta con un horario el %s de %s a %s que se empalma con %s - %s.",
+                            grupo.getNombreGrupo(),
+                            diaEs,
+                            ScheduleFormatUtils.formatHora(conflictoGrupo.getHoraInicio()),
+                            ScheduleFormatUtils.formatHora(conflictoGrupo.getHoraFin()),
+                            ScheduleFormatUtils.formatHora(slot.getHoraInicio()),
+                            ScheduleFormatUtils.formatHora(slot.getHoraFin())
                     ));
                 }
 
@@ -441,8 +461,10 @@ public class CatalogServiceImpl implements CatalogService {
                 );
                 if (internalOverlap) {
                     throw new IllegalArgumentException(String.format(
-                            "Conflicto interno: se especificó más de un horario simultáneo para el día %s.",
-                            dia
+                            "Conflicto interno: se especificó más de un horario simultáneo para el %s (%s - %s).",
+                            diaEs,
+                            ScheduleFormatUtils.formatHora(slot.getHoraInicio()),
+                            ScheduleFormatUtils.formatHora(slot.getHoraFin())
                     ));
                 }
 
@@ -459,17 +481,19 @@ public class CatalogServiceImpl implements CatalogService {
 
         List<Horario> savedList = horarioRepository.saveAll(nuevosParaGuardar);
         for (Horario saved : savedList) {
+            String diaEs = ScheduleFormatUtils.formatDiaEs(saved.getDia());
+            String rango = ScheduleFormatUtils.formatHora(saved.getHoraInicio()) + " - " + ScheduleFormatUtils.formatHora(saved.getHoraFin());
             bitacoraService.registrarEvento(
                     "HORARIOS",
                     "ASIGNACIÓN DE HORARIO",
                     "CREACION",
                     saved.getId(),
-                    saved.getDia() + " · " + saved.getHoraInicio() + " - " + saved.getHoraFin(),
+                    diaEs + " · " + rango,
                     "Grupo: " + grupo.getNombreGrupo(),
-                    "asignó horario " + saved.getDia() + " (" + saved.getHoraInicio() + " - " + saved.getHoraFin() + ") al grupo " + grupo.getNombreGrupo(),
+                    "asignó horario " + diaEs + " (" + rango + ") al grupo " + grupo.getNombreGrupo(),
                     "HOR-#" + saved.getId(),
                     "VIGENTE",
-                    Map.of("grupo", grupo.getNombreGrupo(), "dia", saved.getDia().name(), "horaInicio", saved.getHoraInicio().toString(), "horaFin", saved.getHoraFin().toString())
+                    Map.of("grupo", grupo.getNombreGrupo(), "dia", saved.getDia().name(), "diaEs", diaEs, "horaInicio", saved.getHoraInicio().toString(), "horaFin", saved.getHoraFin().toString())
             );
         }
         return savedList.stream().map(this::horario).toList();
@@ -485,16 +509,22 @@ public class CatalogServiceImpl implements CatalogService {
                 .orElseThrow(() -> new ResourceNotFoundException("Grupo no encontrado."));
 
         List<Horario> existentes = horarioRepository.findByGrupoId(grupo.getId());
-        boolean overlap = existentes.stream().anyMatch(h ->
-                !h.getId().equals(id) &&
-                h.getDia().equals(request.getDia()) &&
-                request.getHoraInicio().isBefore(h.getHoraFin()) &&
-                request.getHoraFin().isAfter(h.getHoraInicio())
-        );
-        if (overlap) {
+        Horario conflictoGrupo = existentes.stream()
+                .filter(h -> !h.getId().equals(id)
+                        && h.getDia().equals(request.getDia())
+                        && request.getHoraInicio().isBefore(h.getHoraFin())
+                        && request.getHoraFin().isAfter(h.getHoraInicio()))
+                .findFirst()
+                .orElse(null);
+        if (conflictoGrupo != null) {
             throw new IllegalArgumentException(String.format(
-                    "El grupo ya cuenta con un horario el día %s que se empalma con %s - %s.",
-                    request.getDia(), request.getHoraInicio(), request.getHoraFin()
+                    "El grupo '%s' ya cuenta con un horario el %s de %s a %s que se empalma con %s - %s.",
+                    grupo.getNombreGrupo(),
+                    ScheduleFormatUtils.formatDiaEs(request.getDia()),
+                    ScheduleFormatUtils.formatHora(conflictoGrupo.getHoraInicio()),
+                    ScheduleFormatUtils.formatHora(conflictoGrupo.getHoraFin()),
+                    ScheduleFormatUtils.formatHora(request.getHoraInicio()),
+                    ScheduleFormatUtils.formatHora(request.getHoraFin())
             ));
         }
 
@@ -505,17 +535,19 @@ public class CatalogServiceImpl implements CatalogService {
         horario.setHoraInicio(request.getHoraInicio());
         horario.setHoraFin(request.getHoraFin());
         Horario saved = horarioRepository.save(horario);
+        String diaEs = ScheduleFormatUtils.formatDiaEs(saved.getDia());
+        String rango = ScheduleFormatUtils.formatHora(saved.getHoraInicio()) + " - " + ScheduleFormatUtils.formatHora(saved.getHoraFin());
         bitacoraService.registrarEvento(
                 "HORARIOS",
                 "ACTUALIZACIÓN DE HORARIO",
                 "ACTUALIZACION",
                 saved.getId(),
-                saved.getDia() + " · " + saved.getHoraInicio() + " - " + saved.getHoraFin(),
+                diaEs + " · " + rango,
                 "Grupo: " + grupo.getNombreGrupo(),
-                "actualizó el horario " + saved.getDia() + " (" + saved.getHoraInicio() + " - " + saved.getHoraFin() + ") del grupo " + grupo.getNombreGrupo(),
+                "actualizó el horario " + diaEs + " (" + rango + ") del grupo " + grupo.getNombreGrupo(),
                 "HOR-#" + saved.getId(),
                 "VIGENTE",
-                Map.of("grupo", grupo.getNombreGrupo(), "dia", saved.getDia().name(), "horaInicio", saved.getHoraInicio().toString(), "horaFin", saved.getHoraFin().toString())
+                Map.of("grupo", grupo.getNombreGrupo(), "dia", saved.getDia().name(), "diaEs", diaEs, "horaInicio", saved.getHoraInicio().toString(), "horaFin", saved.getHoraFin().toString())
         );
         return horario(saved);
     }
@@ -529,19 +561,20 @@ public class CatalogServiceImpl implements CatalogService {
                 .orElseThrow(() -> new ResourceNotFoundException("Horario no encontrado."));
         String grupoNombre = horario.getGrupo() != null ? horario.getGrupo().getNombreGrupo() : "Grupo";
         String dia = horario.getDia() != null ? horario.getDia().name() : "";
-        String rango = horario.getHoraInicio() + " - " + horario.getHoraFin();
+        String diaEs = ScheduleFormatUtils.formatDiaEs(horario.getDia());
+        String rango = ScheduleFormatUtils.formatHora(horario.getHoraInicio()) + " - " + ScheduleFormatUtils.formatHora(horario.getHoraFin());
         horarioRepository.delete(horario);
         bitacoraService.registrarEvento(
                 "HORARIOS",
                 "ELIMINACIÓN DE HORARIO",
                 "ELIMINACION",
                 id,
-                dia + " · " + rango,
+                diaEs + " · " + rango,
                 "Grupo: " + grupoNombre,
-                "eliminó el horario " + dia + " (" + rango + ") del grupo " + grupoNombre,
+                "eliminó el horario " + diaEs + " (" + rango + ") del grupo " + grupoNombre,
                 "HOR-#" + id,
                 "ELIMINADO",
-                Map.of("grupo", grupoNombre, "dia", dia, "rango", rango)
+                Map.of("grupo", grupoNombre, "dia", dia, "diaEs", diaEs, "rango", rango)
         );
     }
 
@@ -554,18 +587,20 @@ public class CatalogServiceImpl implements CatalogService {
 
         for (Docente docente : docentesActivos) {
             Set<Grupo> otrosGrupos = new LinkedHashSet<>();
-            List<AsignacionDocente> asignacionesDocente = asignacionDocenteRepository.findByDocenteOrderByFechaInicioDesc(docente);
-            for (AsignacionDocente a : asignacionesDocente) {
-                if (a.getGrupo() == null || a.getGrupo().getId().equals(grupo.getId())) {
-                    continue;
-                }
-                if (!a.getFechaInicio().isAfter(today) && (a.getFechaFin() == null || !a.getFechaFin().isBefore(today))) {
-                    otrosGrupos.add(a.getGrupo());
+            for (Grupo g : grupoRepository.findByDocentesId(docente.getId())) {
+                if (!g.getId().equals(grupo.getId()) && g.getEstado() != EstadoRegistro.INACTIVO) {
+                    otrosGrupos.add(g);
                 }
             }
-            for (Grupo g : grupoRepository.findByDocentesId(docente.getId())) {
-                if (!g.getId().equals(grupo.getId())) {
-                    otrosGrupos.add(g);
+            List<AsignacionDocente> asignacionesDocente = asignacionDocenteRepository.findByDocenteOrderByFechaInicioDesc(docente);
+            for (AsignacionDocente a : asignacionesDocente) {
+                if (a.getGrupo() == null
+                        || a.getGrupo().getId().equals(grupo.getId())
+                        || a.getGrupo().getEstado() == EstadoRegistro.INACTIVO) {
+                    continue;
+                }
+                if (a.getFechaFin() == null || !a.getFechaFin().isBefore(today)) {
+                    otrosGrupos.add(a.getGrupo());
                 }
             }
 
@@ -579,13 +614,15 @@ public class CatalogServiceImpl implements CatalogService {
                     continue;
                 }
                 if (h.getDia().equals(dia) && horaInicio.isBefore(h.getHoraFin()) && horaFin.isAfter(h.getHoraInicio())) {
-                    String docenteNombre = (docente.getPersona() != null)
-                            ? (docente.getPersona().getNombre() + " " + (docente.getPersona().getApellidoPaterno() != null ? docente.getPersona().getApellidoPaterno() : "")).trim()
-                            : "el docente";
+                    String docenteNombre = ScheduleFormatUtils.formatDocenteNombre(docente);
                     String grupoOtroNombre = h.getGrupo() != null ? h.getGrupo().getNombreGrupo() : "otro grupo";
                     throw new IllegalArgumentException(String.format(
-                            "Conflicto de horario: El docente %s ya tiene asignada una clase el día %s de %s a %s en el grupo '%s'. Un mismo docente no puede impartir clases simultáneas.",
-                            docenteNombre, dia, h.getHoraInicio(), h.getHoraFin(), grupoOtroNombre
+                            "Conflicto de horario: El docente %s ya tiene clase el %s de %s a %s en el grupo '%s'. Un mismo docente no puede impartir clases simultáneas en dos grupos.",
+                            docenteNombre,
+                            ScheduleFormatUtils.formatDiaEs(dia),
+                            ScheduleFormatUtils.formatHora(h.getHoraInicio()),
+                            ScheduleFormatUtils.formatHora(h.getHoraFin()),
+                            grupoOtroNombre
                     ));
                 }
             }

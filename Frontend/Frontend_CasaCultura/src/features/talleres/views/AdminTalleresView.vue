@@ -7,6 +7,7 @@ import {
   Search
 } from 'lucide-vue-next'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
+import { confirmAction } from '../../../composables/useConfirmDialog.js'
 import TallerStatsBanner from '../components/TallerStatsBanner.vue'
 import TallerTreeView from '../components/TallerTreeView.vue'
 import TallerWizardModal from '../components/TallerWizardModal.vue'
@@ -25,6 +26,8 @@ import {
   updateGroup,
   createSchedule,
   createSchedulesBatch,
+  updateSchedule,
+  deleteSchedule,
   syncGroupTeachers,
   createAgeCategory,
   updateAgeCategory,
@@ -46,6 +49,8 @@ const selectedCourseForGroup = ref(null)
 const selectedGroupForEdit = ref(null)
 
 const showScheduleModal = ref(false)
+const scheduleModalMode = ref('create')
+const editingSchedule = ref(null)
 const selectedGroupForSchedule = ref(null)
 const selectedCourseNameForSchedule = ref('')
 
@@ -123,7 +128,15 @@ const workshopsWithHierarchy = computed(() => {
       const asignacion = asignacionesGrupo[0] || null
       const docente = docentesAsignados[0] || null
 
-      const horarios = (data.horarios || []).filter(h => h.grupoId === grupo.id)
+      const dayOrder = { MONDAY: 1, TUESDAY: 2, WEDNESDAY: 3, THURSDAY: 4, FRIDAY: 5, SATURDAY: 6, SUNDAY: 7 }
+      const horarios = (data.horarios || [])
+        .filter(h => h.grupoId === grupo.id)
+        .sort((a, b) => {
+          const da = dayOrder[String(a.dia || '').toUpperCase()] || 99
+          const db = dayOrder[String(b.dia || '').toUpperCase()] || 99
+          if (da !== db) return da - db
+          return String(a.horaInicio || '').localeCompare(String(b.horaInicio || ''))
+        })
       const inscritos = (data.inscripciones || []).filter(i => i.grupoId === grupo.id)
 
       return {
@@ -236,6 +249,16 @@ function openEditCourse(course) {
 }
 
 function openAddSchedule(group, courseName) {
+  scheduleModalMode.value = 'create'
+  editingSchedule.value = null
+  selectedGroupForSchedule.value = group
+  selectedCourseNameForSchedule.value = courseName
+  showScheduleModal.value = true
+}
+
+function openEditSchedule(schedule, group, courseName) {
+  scheduleModalMode.value = 'edit'
+  editingSchedule.value = { ...schedule }
   selectedGroupForSchedule.value = group
   selectedCourseNameForSchedule.value = courseName
   showScheduleModal.value = true
@@ -408,6 +431,60 @@ async function handleSaveScheduleBatch({ grupoId, slots }) {
   }
 }
 
+async function handleUpdateSchedule({ id, grupoId, dia, horaInicio, horaFin }) {
+  isSaving.value = true
+  try {
+    await updateSchedule(Number(id), {
+      grupoId: Number(grupoId),
+      dia,
+      horaInicio: horaInicio.length === 5 ? `${horaInicio}:00` : horaInicio,
+      horaFin: horaFin.length === 5 ? `${horaFin}:00` : horaFin
+    })
+    showToast('Horario actualizado correctamente.')
+    showScheduleModal.value = false
+    editingSchedule.value = null
+    await loadAllData(true)
+  } catch (err) {
+    showToast(err.message || 'Error al actualizar el horario', 'error')
+  } finally {
+    isSaving.value = false
+  }
+}
+
+async function handleDeleteSchedule(sched, group, courseName) {
+  const dayNames = {
+    MONDAY: 'Lunes',
+    TUESDAY: 'Martes',
+    WEDNESDAY: 'Miércoles',
+    THURSDAY: 'Jueves',
+    FRIDAY: 'Viernes',
+    SATURDAY: 'Sábado',
+    SUNDAY: 'Domingo'
+  }
+  const diaLabel = dayNames[String(sched?.dia || '').toUpperCase()] || sched?.dia || ''
+  const rango = `${String(sched?.horaInicio || '').substring(0, 5)} - ${String(sched?.horaFin || '').substring(0, 5)}`
+  const groupLabel = group?.nombreGrupo || 'este grupo'
+  const confirmed = await confirmAction({
+    title: 'Eliminar Horario',
+    message: `¿Estás seguro de eliminar el horario "${diaLabel} ${rango}" del grupo "${groupLabel}"${courseName ? ` (${courseName})` : ''}?`,
+    confirmText: 'Eliminar horario',
+    cancelText: 'Cancelar',
+    variant: 'danger'
+  })
+  if (!confirmed) return
+
+  isSaving.value = true
+  try {
+    await deleteSchedule(Number(sched.id))
+    showToast('Horario eliminado correctamente.')
+    await loadAllData(true)
+  } catch (err) {
+    showToast(err.message || 'Error al eliminar el horario', 'error')
+  } finally {
+    isSaving.value = false
+  }
+}
+
 async function handleAssignTeacherToGroup(payload) {
   isSaving.value = true
   try {
@@ -563,6 +640,8 @@ async function handleUpdateCourseCharacteristics(payload) {
       @view-group="openGroupDetail"
       @edit-course="openEditCourse"
       @add-schedule="openAddSchedule"
+      @edit-schedule="openEditSchedule"
+      @delete-schedule="handleDeleteSchedule"
       @assign-teacher="openAssignTeacher"
     />
 
@@ -589,9 +668,11 @@ async function handleUpdateCourseCharacteristics(payload) {
       @save="handleSaveDirectGroup"
     />
 
-    <!-- Schedule Group Modal Component -->
+    <!-- Schedule Group Modal Component (Create & Edit) -->
     <ScheduleGroupModal
       :show="showScheduleModal"
+      :mode="scheduleModalMode"
+      :editing-schedule="editingSchedule"
       :is-saving="isSaving"
       :group="selectedGroupForSchedule"
       :course-name="selectedCourseNameForSchedule"
@@ -599,8 +680,9 @@ async function handleUpdateCourseCharacteristics(payload) {
       :asignaciones-docentes="data.asignacionesDocentes || []"
       :horarios="data.horarios || []"
       :grupos="data.grupos || []"
-      @close="showScheduleModal = false"
+      @close="showScheduleModal = false; editingSchedule = null"
       @save="handleSaveScheduleBatch"
+      @update="handleUpdateSchedule"
     />
 
     <!-- Assign Teacher Group Modal Component (Multiple Teachers) -->

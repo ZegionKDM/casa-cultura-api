@@ -1,6 +1,7 @@
 <script setup>
 import {
   Clock,
+  Pencil,
   Trash2,
   CalendarDays,
   Plus
@@ -17,7 +18,7 @@ defineProps({
   }
 })
 
-const emit = defineEmits(['delete-schedule', 'create-schedule'])
+const emit = defineEmits(['edit-schedule', 'delete-schedule', 'create-schedule'])
 </script>
 
 <template>
@@ -61,14 +62,26 @@ const emit = defineEmits(['delete-schedule', 'create-schedule'])
           </td>
           <td>{{ item.docenteName }}</td>
           <td style="text-align: right; padding-right: 20px;">
-            <button
-              type="button"
-              class="action-button-danger"
-              title="Eliminar horario"
-              @click="emit('delete-schedule', item.id, `${item.nombreCurso} (${item.diaTexto} ${item.rangoHorario})`)"
-            >
-              <Trash2 :size="15" />
-            </button>
+            <div style="display: inline-flex; align-items: center; gap: 6px;">
+              <button
+                type="button"
+                class="action-button-secondary"
+                title="Editar horario"
+                aria-label="Editar horario"
+                @click="emit('edit-schedule', item)"
+              >
+                <Pencil :size="15" />
+              </button>
+              <button
+                type="button"
+                class="action-button-danger"
+                title="Eliminar horario"
+                aria-label="Eliminar horario"
+                @click="emit('delete-schedule', item.id, `${item.nombreCurso} (${item.diaTexto} ${item.rangoHorario})`)"
+              >
+                <Trash2 :size="15" />
+              </button>
+            </div>
           </td>
         </tr>
       </tbody>

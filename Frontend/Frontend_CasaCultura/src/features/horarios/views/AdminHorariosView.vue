@@ -19,6 +19,7 @@ import HorarioTableView from '../components/HorarioTableView.vue'
 import HorarioModal from '../components/HorarioModal.vue'
 import {
   createSchedulesBatch,
+  updateSchedule,
   deleteSchedule
 } from '../../../services/superAdminService.js'
 
@@ -27,6 +28,8 @@ const { data, showToast, loadAllData } = useAdminData()
 const search = ref('')
 const isSaving = ref(false)
 const showModal = ref(false)
+const modalMode = ref('create')
+const editingSchedule = ref(null)
 const defaultModalGroupId = ref('')
 const defaultModalDay = ref('MONDAY')
 
@@ -262,20 +265,34 @@ const schedulesByGroup = computed(() => {
 })
 
 function openCreateModal() {
+  modalMode.value = 'create'
+  editingSchedule.value = null
   defaultModalGroupId.value = data.grupos[0]?.id || ''
   defaultModalDay.value = 'MONDAY'
   showModal.value = true
 }
 
 function openScheduleModalForDay(dayKey) {
+  modalMode.value = 'create'
+  editingSchedule.value = null
   defaultModalGroupId.value = data.grupos[0]?.id || ''
   defaultModalDay.value = dayKey
   showModal.value = true
 }
 
 function openScheduleModalForGroup(groupId) {
+  modalMode.value = 'create'
+  editingSchedule.value = null
   defaultModalGroupId.value = groupId
   defaultModalDay.value = 'MONDAY'
+  showModal.value = true
+}
+
+function openEditModal(schedule) {
+  modalMode.value = 'edit'
+  editingSchedule.value = { ...schedule }
+  defaultModalGroupId.value = schedule?.grupoId || ''
+  defaultModalDay.value = String(schedule?.dia || schedule?.diaKey || 'MONDAY').toUpperCase()
   showModal.value = true
 }
 
@@ -320,6 +337,26 @@ async function handleSaveSchedule({ grupoId, slots }) {
     await loadAllData(true)
   } catch (err) {
     showToast(err.message || 'Error al registrar horarios', 'error')
+  } finally {
+    isSaving.value = false
+  }
+}
+
+async function handleUpdateSchedule({ id, grupoId, dia, horaInicio, horaFin }) {
+  isSaving.value = true
+  try {
+    await updateSchedule(Number(id), {
+      grupoId: Number(grupoId),
+      dia,
+      horaInicio: horaInicio.length === 5 ? `${horaInicio}:00` : horaInicio,
+      horaFin: horaFin.length === 5 ? `${horaFin}:00` : horaFin
+    })
+    showToast('Horario actualizado exitosamente.')
+    showModal.value = false
+    editingSchedule.value = null
+    await loadAllData(true)
+  } catch (err) {
+    showToast(err.message || 'Error al actualizar el horario', 'error')
   } finally {
     isSaving.value = false
   }
@@ -445,6 +482,7 @@ async function handleSaveSchedule({ grupoId, slots }) {
       v-if="scheduleViewMode === 'calendar'"
       :schedules-by-day="schedulesByDay"
       @add-day="openScheduleModalForDay"
+      @edit-schedule="openEditModal"
       @delete-schedule="handleDeleteSchedule"
     />
 
@@ -453,6 +491,7 @@ async function handleSaveSchedule({ grupoId, slots }) {
       v-else-if="scheduleViewMode === 'groups'"
       :schedules-by-group="schedulesByGroup"
       @add-schedule-group="openScheduleModalForGroup"
+      @edit-schedule="openEditModal"
       @delete-schedule="handleDeleteSchedule"
     />
 
@@ -461,13 +500,16 @@ async function handleSaveSchedule({ grupoId, slots }) {
       v-else-if="scheduleViewMode === 'list'"
       :schedules="enrichedSchedules"
       :search-query="search"
+      @edit-schedule="openEditModal"
       @delete-schedule="handleDeleteSchedule"
       @create-schedule="openCreateModal"
     />
 
-    <!-- Modal Batch Creator Component -->
+    <!-- Modal Batch Creator & Single Editor Component -->
     <HorarioModal
       :show="showModal"
+      :mode="modalMode"
+      :editing-schedule="editingSchedule"
       :is-saving="isSaving"
       :grupos="data.grupos || []"
       :docentes="data.docentes || []"
@@ -475,8 +517,9 @@ async function handleSaveSchedule({ grupoId, slots }) {
       :horarios="data.horarios || []"
       :default-group-id="defaultModalGroupId"
       :default-day="defaultModalDay"
-      @close="showModal = false"
+      @close="showModal = false; editingSchedule = null"
       @save="handleSaveSchedule"
+      @update="handleUpdateSchedule"
     />
   </div>
 </template>

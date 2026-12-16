@@ -1,5 +1,6 @@
 package CasaCulturaAPI.feature.asistencias.service;
 
+import CasaCulturaAPI.config.TimeConfig;
 import CasaCulturaAPI.feature.asistencias.dto.request.AsistenciaQrRequest;
 import CasaCulturaAPI.feature.asistencias.dto.request.AsistenciaManualRequest;
 import CasaCulturaAPI.feature.asistencias.dto.response.AsistenciaResponse;
@@ -14,10 +15,11 @@ import CasaCulturaAPI.feature.docentes.repository.*;
 import CasaCulturaAPI.feature.inscripciones.repository.*;
 import CasaCulturaAPI.feature.pagos.repository.*;
 import CasaCulturaAPI.util.CredentialHash;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDateTime;
 import java.time.LocalDate;
@@ -29,7 +31,6 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 public class AsistenciaServiceImpl implements AsistenciaService {
     private final AlumnoRepository alumnoRepository;
     private final InscripcionRepository inscripcionRepository;
@@ -38,11 +39,54 @@ public class AsistenciaServiceImpl implements AsistenciaService {
     private final AsignacionDocenteRepository asignacionRepository;
     private final DocenteRepository docenteRepository;
     private final UsuarioRepository usuarioRepository;
+    private final Clock clock;
+
+    public AsistenciaServiceImpl(
+            AlumnoRepository alumnoRepository,
+            InscripcionRepository inscripcionRepository,
+            HorarioRepository horarioRepository,
+            AsistenciaRepository asistenciaRepository,
+            AsignacionDocenteRepository asignacionRepository,
+            DocenteRepository docenteRepository,
+            UsuarioRepository usuarioRepository) {
+        this(alumnoRepository, inscripcionRepository, horarioRepository, asistenciaRepository,
+                asignacionRepository, docenteRepository, usuarioRepository,
+                Clock.system(TimeConfig.MEXICO_CITY_ZONE));
+    }
+
+    @Autowired
+    public AsistenciaServiceImpl(
+            AlumnoRepository alumnoRepository,
+            InscripcionRepository inscripcionRepository,
+            HorarioRepository horarioRepository,
+            AsistenciaRepository asistenciaRepository,
+            AsignacionDocenteRepository asignacionRepository,
+            DocenteRepository docenteRepository,
+            UsuarioRepository usuarioRepository,
+            Clock clock) {
+        this.alumnoRepository = alumnoRepository;
+        this.inscripcionRepository = inscripcionRepository;
+        this.horarioRepository = horarioRepository;
+        this.asistenciaRepository = asistenciaRepository;
+        this.asignacionRepository = asignacionRepository;
+        this.docenteRepository = docenteRepository;
+        this.usuarioRepository = usuarioRepository;
+        this.clock = (clock != null ? clock : Clock.system(TimeConfig.MEXICO_CITY_ZONE))
+                .withZone(TimeConfig.MEXICO_CITY_ZONE);
+    }
+
+    private LocalDateTime nowMexico() {
+        return LocalDateTime.ofInstant(clock.instant(), TimeConfig.MEXICO_CITY_ZONE);
+    }
+
+    private LocalDate todayMexico() {
+        return LocalDate.ofInstant(clock.instant(), TimeConfig.MEXICO_CITY_ZONE);
+    }
 
     @Override
     @Transactional
     public AsistenciaResponse registrarPorQr(AsistenciaQrRequest request) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = nowMexico();
         LocalTime currentTime = now.toLocalTime();
         DayOfWeek currentDay = now.getDayOfWeek();
 
@@ -236,7 +280,7 @@ public class AsistenciaServiceImpl implements AsistenciaService {
                         .horario(horario)
                         .fecha(request.getFecha())
                         .build());
-        asistencia.setHoraRegistro(LocalDateTime.now());
+        asistencia.setHoraRegistro(nowMexico());
         asistencia.setEstado(request.getEstado());
         return toResponse(asistenciaRepository.save(asistencia));
     }
@@ -273,7 +317,7 @@ public class AsistenciaServiceImpl implements AsistenciaService {
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado."));
         Docente docente = docenteRepository.findByPersonaId(usuario.getPersona().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("El usuario no tiene un perfil docente."));
-        LocalDate targetDate = fecha == null ? LocalDate.now() : fecha;
+        LocalDate targetDate = fecha == null ? todayMexico() : fecha;
         Set<Long> groupIds = asignacionRepository.findByDocenteOrderByFechaInicioDesc(docente).stream()
                 .filter(x -> !x.getFechaInicio().isAfter(targetDate)
                         && (x.getFechaFin() == null || !x.getFechaFin().isBefore(targetDate)))
@@ -288,7 +332,7 @@ public class AsistenciaServiceImpl implements AsistenciaService {
     @Override
     @Transactional
     public int generarFaltas(LocalDate fecha) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = nowMexico();
         List<Horario> horarios = horarioRepository.findByDiaAndHoraFinLessThanEqual(
                 fecha.getDayOfWeek(),
                 fecha.equals(now.toLocalDate()) ? now.toLocalTime() : LocalTime.MAX);

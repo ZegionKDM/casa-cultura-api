@@ -4,6 +4,7 @@ services:
     container_name: sigec_db
     restart: unless-stopped
     environment:
+      TZ: America/Mexico_City
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -28,6 +29,8 @@ services:
       sigec_db:
         condition: service_healthy
     environment:
+      TZ: America/Mexico_City
+      JAVA_TOOL_OPTIONS: -Duser.timezone=America/Mexico_City
       SPRING_DATASOURCE_URL: jdbc:postgresql://sigec_db:5432/${POSTGRES_DB}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}

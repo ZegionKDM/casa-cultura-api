@@ -28,11 +28,13 @@ import CasaCulturaAPI.feature.docentes.repository.*;
 import CasaCulturaAPI.feature.inscripciones.repository.*;
 import CasaCulturaAPI.feature.pagos.repository.*;
 import CasaCulturaAPI.feature.portal.service.StudentPortalService;
+import CasaCulturaAPI.util.CredentialHash;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -45,9 +47,9 @@ public class StudentPortalServiceImpl implements StudentPortalService {
     private final UsuarioRepository usuarioRepository;
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public StudentDashboardResponse dashboard(String nombreUsuario) {
-        Alumno alumno = alumno(nombreUsuario);
+        Alumno alumno = sincronizarQrHashSiFalta(alumno(nombreUsuario));
         List<Inscripcion> inscripciones = activeInscripciones(alumno);
         return StudentDashboardResponse.builder()
                 .alumno(toAlumnoResponse(alumno))
@@ -60,9 +62,9 @@ public class StudentPortalServiceImpl implements StudentPortalService {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public AlumnoResponse perfil(String nombreUsuario) {
-        return toAlumnoResponse(alumno(nombreUsuario));
+        return toAlumnoResponse(sincronizarQrHashSiFalta(alumno(nombreUsuario)));
     }
 
     @Override
@@ -104,14 +106,31 @@ public class StudentPortalServiceImpl implements StudentPortalService {
                 .toList();
     }
 
+    private Alumno sincronizarQrHashSiFalta(Alumno alumno) {
+        if (alumno == null || alumno.getMatricula() == null || alumno.getMatricula().isBlank()) {
+            return alumno;
+        }
+        String canonical = alumno.getMatricula().trim().toUpperCase(Locale.ROOT);
+        String expectedHash = CredentialHash.sha256(canonical);
+        if (!expectedHash.equals(alumno.getQrCredentialHash())) {
+            alumno.setQrCredentialHash(expectedHash);
+            return alumnoRepository.save(alumno);
+        }
+        return alumno;
+    }
+
     private AlumnoResponse toAlumnoResponse(Alumno alumno) {
         Persona p = alumno.getPersona();
+        String canonicalQr = alumno.getMatricula() != null
+                ? alumno.getMatricula().trim().toUpperCase(Locale.ROOT)
+                : "";
         return AlumnoResponse.builder().id(alumno.getId()).personaId(p.getId())
                 .nombre(p.getNombre()).apellidoPaterno(p.getApellidoPaterno())
                 .apellidoMaterno(p.getApellidoMaterno()).fechaNacimiento(p.getFechaNacimiento())
                 .telefono(p.getTelefono()).direccion(p.getDireccion()).correo(p.getCorreo())
+                .curp(p.getCurp())
                 .fotoUrl(p.getFotoUrl())
-                .matricula(alumno.getMatricula()).qrCredential(alumno.getMatricula()).estado(alumno.getEstado()).build();
+                .matricula(alumno.getMatricula()).qrCredential(canonicalQr).estado(alumno.getEstado()).build();
     }
 
     private InscripcionResponse toInscripcionResponse(Inscripcion x) {

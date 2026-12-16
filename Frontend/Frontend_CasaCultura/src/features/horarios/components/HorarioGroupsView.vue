@@ -6,6 +6,7 @@ import {
   GraduationCap,
   Plus,
   Clock,
+  Pencil,
   Trash2,
   AlertCircle,
   Layers
@@ -18,7 +19,7 @@ defineProps({
   }
 })
 
-const emit = defineEmits(['add-schedule-group', 'delete-schedule'])
+const emit = defineEmits(['add-schedule-group', 'edit-schedule', 'delete-schedule'])
 </script>
 
 <template>
@@ -88,7 +89,17 @@ const emit = defineEmits(['add-schedule-group', 'delete-schedule'])
             <button
               type="button"
               class="slot-remove-btn"
+              title="Editar este horario"
+              aria-label="Editar horario"
+              @click="emit('edit-schedule', sched)"
+            >
+              <Pencil :size="12" />
+            </button>
+            <button
+              type="button"
+              class="slot-remove-btn"
               title="Eliminar este horario"
+              aria-label="Eliminar horario"
               @click="emit('delete-schedule', sched.id, `${grp.nombreGrupo} - ${sched.diaTexto} ${sched.rangoHorario}`)"
             >
               <Trash2 :size="12" />

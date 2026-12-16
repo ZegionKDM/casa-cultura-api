@@ -10,13 +10,22 @@ import {
   Info,
   AlertCircle,
   UserCheck,
-  Check
+  Check,
+  Pencil
 } from 'lucide-vue-next'
 
 const props = defineProps({
   show: {
     type: Boolean,
     default: false
+  },
+  mode: {
+    type: String,
+    default: 'create' // 'create' | 'edit'
+  },
+  editingSchedule: {
+    type: Object,
+    default: null
   },
   isSaving: {
     type: Boolean,
@@ -48,10 +57,12 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['close', 'save'])
+const emit = defineEmits(['close', 'save', 'update'])
+
+const isEditMode = computed(() => props.mode === 'edit' && Boolean(props.editingSchedule?.id))
 
 function isFormDirty() {
-  return Boolean(form.grupoId)
+  return false
 }
 
 const { handleBackdropMouseDown, handleBackdropMouseUp, handleCloseAttempt } = useUnsavedChangesModal(
@@ -66,6 +77,13 @@ const form = reactive({
   ]
 })
 
+const editForm = reactive({
+  id: null,
+  dia: 'MONDAY',
+  horaInicio: '16:00',
+  horaFin: '18:00'
+})
+
 const errors = ref({})
 
 const weekDaysList = [
@@ -78,6 +96,16 @@ const weekDaysList = [
   { key: 'SUNDAY', label: 'Domingo', short: 'Dom' }
 ]
 
+const dayOrderMap = {
+  MONDAY: 1,
+  TUESDAY: 2,
+  WEDNESDAY: 3,
+  THURSDAY: 4,
+  FRIDAY: 5,
+  SATURDAY: 6,
+  SUNDAY: 7
+}
+
 const presetDaysMap = {
   MWF: ['MONDAY', 'WEDNESDAY', 'FRIDAY'],
   TTH: ['TUESDAY', 'THURSDAY'],
@@ -86,57 +114,175 @@ const presetDaysMap = {
   SAT: ['SATURDAY']
 }
 
-const activeTeacherForGroup = computed(() => {
-  if (!form.grupoId) return null
-  const asig = (props.asignacionesDocentes || []).find(a => a.grupoId === Number(form.grupoId))
-  if (!asig) return null
-  return (props.docentes || []).find(d => d.id === asig.docenteId) || null
-})
+function formatDayLabel(dayKey) {
+  return weekDaysList.find(w => w.key === String(dayKey || '').toUpperCase())?.label || dayKey
+}
 
-const otherSchedulesForSameTeacher = computed(() => {
-  if (!activeTeacherForGroup.value) return []
-  const teacherId = activeTeacherForGroup.value.id
-  const otherAsigs = (props.asignacionesDocentes || []).filter(
-    a => a.docenteId === teacherId && a.grupoId !== Number(form.grupoId)
-  )
-  const otherGroupIds = new Set(otherAsigs.map(a => a.grupoId))
-  return (props.horarios || []).filter(h => otherGroupIds.has(h.grupoId)).map(h => {
-    const grp = (props.grupos || []).find(g => g.id === h.grupoId)
+function formatTimeHM(t) {
+  if (!t) return ''
+  return String(t).substring(0, 5)
+}
+
+function normalizeTimeSec(t) {
+  if (!t) return ''
+  const s = String(t).trim()
+  return s.length === 5 ? `${s}:00` : s.substring(0, 8)
+}
+
+function formatTeacherName(doc) {
+  if (!doc) return 'Docente'
+  if (doc.nombreCompleto) return doc.nombreCompleto
+  return `${doc.nombre || ''} ${doc.apellidoPaterno || ''} ${doc.apellidoMaterno || ''}`.trim() || 'Docente'
+}
+
+function getTeacherIdsForGroup(groupId) {
+  const gId = Number(groupId)
+  if (!gId) return []
+  const ids = new Set()
+  const grp = (props.grupos || []).find(g => Number(g.id) === gId)
+  if (grp) {
+    ;(grp.docenteIds || []).forEach(id => {
+      if (id != null) ids.add(Number(id))
+    })
+    ;(grp.docentes || []).forEach(d => {
+      if (d?.id != null) ids.add(Number(d.id))
+    })
+  }
+  ;(props.asignacionesDocentes || []).forEach(a => {
+    if (Number(a.grupoId) === gId && a.activo !== false && a.docenteId != null) {
+      ids.add(Number(a.docenteId))
+    }
+  })
+  return Array.from(ids)
+}
+
+const selectedGroupObj = computed(() =>
+  (props.grupos || []).find(g => Number(g.id) === Number(form.grupoId)) || null
+)
+
+const activeTeachersForGroup = computed(() => {
+  if (!form.grupoId) return []
+  return getTeacherIdsForGroup(form.grupoId).map(id => {
+    const full = (props.docentes || []).find(d => Number(d.id) === id)
+    if (full) return full
+    const fromAsig = (props.asignacionesDocentes || []).find(a => Number(a.docenteId) === id)
     return {
-      ...h,
-      nombreGrupo: grp ? (grp.nombreGrupo || grp.curso) : `Grupo #${h.grupoId}`
+      id,
+      nombreCompleto: fromAsig?.docente || fromAsig?.nombreDocente || `Docente #${id}`
     }
   })
 })
 
-function checkTeacherSlotConflict(slot) {
-  if (!otherSchedulesForSameTeacher.value.length || !slot.horaInicio || !slot.horaFin || !slot.dias?.length) {
-    return null
-  }
-  const sStart = slot.horaInicio.length === 5 ? `${slot.horaInicio}:00` : slot.horaInicio
-  const sEnd = slot.horaFin.length === 5 ? `${slot.horaFin}:00` : slot.horaFin
+const existingGroupSchedules = computed(() => {
+  const gId = Number(form.grupoId)
+  if (!gId) return []
+  return (props.horarios || [])
+    .filter(h => Number(h.grupoId) === gId)
+    .sort((a, b) => {
+      const da = dayOrderMap[String(a.dia || '').toUpperCase()] || 99
+      const db = dayOrderMap[String(b.dia || '').toUpperCase()] || 99
+      if (da !== db) return da - db
+      return formatTimeHM(a.horaInicio).localeCompare(formatTimeHM(b.horaInicio))
+    })
+})
 
-  for (const dia of slot.dias) {
-    const conflict = otherSchedulesForSameTeacher.value.find(h => {
-      if (h.dia !== dia) return false
-      const hStart = String(h.horaInicio).substring(0, 5) + ':00'
-      const hEnd = String(h.horaFin).substring(0, 5) + ':00'
+function checkSameGroupConflict(dia, horaInicio, horaFin, ignoreScheduleId = null) {
+  if (!dia || !horaInicio || !horaFin) return null
+  const sStart = normalizeTimeSec(horaInicio)
+  const sEnd = normalizeTimeSec(horaFin)
+  const conflict = existingGroupSchedules.value.find(h => {
+    if (ignoreScheduleId != null && Number(h.id) === Number(ignoreScheduleId)) return false
+    if (String(h.dia).toUpperCase() !== String(dia).toUpperCase()) return false
+    const hStart = normalizeTimeSec(h.horaInicio)
+    const hEnd = normalizeTimeSec(h.horaFin)
+    return sStart < hEnd && sEnd > hStart
+  })
+  if (conflict) {
+    const grpName = selectedGroupObj.value?.nombreGrupo || `Grupo #${form.grupoId}`
+    return `El grupo "${grpName}" ya cuenta con un horario el ${formatDayLabel(dia)} de ${formatTimeHM(conflict.horaInicio)} a ${formatTimeHM(conflict.horaFin)} que se empalma con ${formatTimeHM(horaInicio)} - ${formatTimeHM(horaFin)}.`
+  }
+  return null
+}
+
+function checkTeacherConflictForSession(dia, horaInicio, horaFin, ignoreScheduleId = null) {
+  if (!activeTeachersForGroup.value.length || !dia || !horaInicio || !horaFin) return null
+  const currentGroupId = Number(form.grupoId)
+  const sStart = normalizeTimeSec(horaInicio)
+  const sEnd = normalizeTimeSec(horaFin)
+
+  for (const teacher of activeTeachersForGroup.value) {
+    const teacherId = Number(teacher.id)
+    const otherGroupIds = new Set()
+
+    ;(props.grupos || []).forEach(g => {
+      if (Number(g.id) === currentGroupId) return
+      if (getTeacherIdsForGroup(g.id).includes(teacherId)) {
+        otherGroupIds.add(Number(g.id))
+      }
+    })
+    ;(props.asignacionesDocentes || []).forEach(a => {
+      if (Number(a.docenteId) === teacherId && a.activo !== false && Number(a.grupoId) !== currentGroupId) {
+        otherGroupIds.add(Number(a.grupoId))
+      }
+    })
+
+    if (!otherGroupIds.size) continue
+
+    const conflict = (props.horarios || []).find(h => {
+      if (ignoreScheduleId != null && Number(h.id) === Number(ignoreScheduleId)) return false
+      if (!otherGroupIds.has(Number(h.grupoId))) return false
+      if (String(h.dia).toUpperCase() !== String(dia).toUpperCase()) return false
+      const hStart = normalizeTimeSec(h.horaInicio)
+      const hEnd = normalizeTimeSec(h.horaFin)
       return sStart < hEnd && sEnd > hStart
     })
+
     if (conflict) {
-      const dName = `${activeTeacherForGroup.value.nombre} ${activeTeacherForGroup.value.apellidoPaterno || ''}`.trim()
-      const dLabel = weekDaysList.find(w => w.key === dia)?.label || dia
-      return `Conflicto de horario: El docente ${dName} ya imparte clases el día ${dLabel} de ${String(conflict.horaInicio).substring(0, 5)} a ${String(conflict.horaFin).substring(0, 5)} en el grupo "${conflict.nombreGrupo}". Un mismo docente no puede dar clases en la misma hora.`
+      const grp = (props.grupos || []).find(g => Number(g.id) === Number(conflict.grupoId))
+      const grpName = grp ? (grp.nombreGrupo || grp.curso) : `Grupo #${conflict.grupoId}`
+      return `Conflicto de horario: El docente ${formatTeacherName(teacher)} ya tiene clase el ${formatDayLabel(dia)} de ${formatTimeHM(conflict.horaInicio)} a ${formatTimeHM(conflict.horaFin)} en el grupo "${grpName}". Un mismo docente no puede impartir clases simultáneas en dos grupos.`
     }
   }
   return null
 }
 
+function checkSlotConflicts(slot, slotIndex) {
+  if (!slot.horaInicio || !slot.horaFin || !slot.dias?.length) return null
+  for (const dia of slot.dias) {
+    const sameGroupError = checkSameGroupConflict(dia, slot.horaInicio, slot.horaFin, null)
+    if (sameGroupError) return sameGroupError
+
+    const sStart = normalizeTimeSec(slot.horaInicio)
+    const sEnd = normalizeTimeSec(slot.horaFin)
+    for (let i = 0; i < slotIndex; i++) {
+      const prev = form.slots[i]
+      if (!prev?.dias?.includes(dia) || !prev.horaInicio || !prev.horaFin) continue
+      const pStart = normalizeTimeSec(prev.horaInicio)
+      const pEnd = normalizeTimeSec(prev.horaFin)
+      if (sStart < pEnd && sEnd > pStart) {
+        return `Conflicto interno: se especificó más de un horario simultáneo para el ${formatDayLabel(dia)} (${formatTimeHM(slot.horaInicio)} - ${formatTimeHM(slot.horaFin)}).`
+      }
+    }
+
+    const teacherError = checkTeacherConflictForSession(dia, slot.horaInicio, slot.horaFin, null)
+    if (teacherError) return teacherError
+  }
+  return null
+}
+
 watch(
-  () => props.show,
-  (val) => {
-    if (val) {
-      errors.value = {}
+  [() => props.show, () => props.mode, () => props.editingSchedule],
+  ([val]) => {
+    if (!val) return
+    errors.value = {}
+    if (props.mode === 'edit' && props.editingSchedule) {
+      form.grupoId = props.editingSchedule.grupoId || props.defaultGroupId || props.grupos[0]?.id || ''
+      editForm.id = props.editingSchedule.id
+      editForm.dia = String(props.editingSchedule.dia || props.editingSchedule.diaKey || 'MONDAY').toUpperCase()
+      editForm.horaInicio = formatTimeHM(props.editingSchedule.horaInicio) || '16:00'
+      editForm.horaFin = formatTimeHM(props.editingSchedule.horaFin) || '18:00'
+    } else {
+      editForm.id = null
       form.grupoId = props.defaultGroupId || props.grupos[0]?.id || ''
       const initDay = props.defaultDay || 'MONDAY'
       form.slots = [
@@ -190,7 +336,31 @@ function countTotalSessions(slots) {
   return slots.reduce((acc, s) => acc + (s.dias ? s.dias.length : 0), 0)
 }
 
-function validate() {
+function validateEdit() {
+  errors.value = {}
+  if (!form.grupoId) errors.value.grupoId = 'Selecciona un grupo.'
+  if (!editForm.dia) errors.value.edit_dia = 'Selecciona un día.'
+  if (!editForm.horaInicio) errors.value.edit_inicio = 'Hora de inicio requerida.'
+  if (!editForm.horaFin) errors.value.edit_fin = 'Hora de fin requerida.'
+  if (editForm.horaInicio && editForm.horaFin && editForm.horaFin <= editForm.horaInicio) {
+    errors.value.edit_fin = 'La hora de fin debe ser posterior a la de inicio.'
+  }
+
+  if (!errors.value.grupoId && !errors.value.edit_dia && !errors.value.edit_inicio && !errors.value.edit_fin) {
+    const sameGroupError = checkSameGroupConflict(editForm.dia, editForm.horaInicio, editForm.horaFin, editForm.id)
+    if (sameGroupError) {
+      errors.value.edit_conflict = sameGroupError
+    } else {
+      const teacherError = checkTeacherConflictForSession(editForm.dia, editForm.horaInicio, editForm.horaFin, editForm.id)
+      if (teacherError) {
+        errors.value.edit_conflict = teacherError
+      }
+    }
+  }
+  return Object.keys(errors.value).length === 0
+}
+
+function validateCreate() {
   errors.value = {}
   if (!form.grupoId) errors.value.grupoId = 'Selecciona un grupo.'
   if (!form.slots || !form.slots.length) {
@@ -204,10 +374,11 @@ function validate() {
         errors.value[`slot_${idx}_fin`] = 'La hora de fin debe ser posterior a la de inicio.'
       }
 
-      // Check conflict with other groups taught by the same teacher
-      const teacherConflict = checkTeacherSlotConflict(s)
-      if (teacherConflict) {
-        errors.value[`slot_${idx}_conflict`] = teacherConflict
+      if (!errors.value[`slot_${idx}_dias`] && !errors.value[`slot_${idx}_inicio`] && !errors.value[`slot_${idx}_fin`]) {
+        const conflict = checkSlotConflicts(s, idx)
+        if (conflict) {
+          errors.value[`slot_${idx}_conflict`] = conflict
+        }
       }
     })
   }
@@ -215,9 +386,21 @@ function validate() {
 }
 
 function handleSubmit() {
-  if (!validate()) return
+  if (isEditMode.value) {
+    if (!validateEdit()) return
+    emit('update', {
+      id: editForm.id,
+      grupoId: Number(form.grupoId),
+      dia: editForm.dia,
+      horaInicio: editForm.horaInicio,
+      horaFin: editForm.horaFin
+    })
+    return
+  }
+
+  if (!validateCreate()) return
   emit('save', {
-    grupoId: form.grupoId,
+    grupoId: Number(form.grupoId),
     slots: form.slots
   })
 }
@@ -232,7 +415,11 @@ function handleSubmit() {
   >
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
-        <h3>Programar Horarios de Clases</h3>
+        <h3 class="modal-title-flex">
+          <Pencil v-if="isEditMode" :size="18" />
+          <CalendarDays v-else :size="18" />
+          <span>{{ isEditMode ? 'Editar Horario de Clase' : 'Programar Horarios de Clases' }}</span>
+        </h3>
         <button
           class="modal-close"
           type="button"
@@ -244,11 +431,10 @@ function handleSubmit() {
 
       <form @submit.prevent="handleSubmit">
         <div class="modal-body">
-          <!-- Information notice on schedule compatibility -->
           <div class="info-notice-card" style="margin-bottom: 14px;">
             <Info :size="18" class="notice-icon" />
             <p>
-              <strong>Regla de compatibilidad:</strong> Distintos docentes pueden dar clases a la misma hora (incluso en diferentes grupos de la misma disciplina). Lo único no permitido es que un mismo docente tenga clases simultáneas en más de un grupo.
+              <strong>Regla de compatibilidad:</strong> Un mismo taller puede tener varios grupos en el mismo horario si los docentes asignados son distintos. Solo se bloquea que un mismo grupo o un mismo docente tenga dos sesiones empalmadas.
             </p>
           </div>
 
@@ -270,16 +456,98 @@ function handleSubmit() {
             <span v-if="errors.grupoId" class="error-text">{{ errors.grupoId }}</span>
           </div>
 
-          <!-- Docente info banner if assigned -->
-          <div v-if="activeTeacherForGroup" class="context-banner" style="margin-bottom: 14px;">
+          <!-- Docentes info banner -->
+          <div v-if="activeTeachersForGroup.length > 0" class="context-banner" style="margin-bottom: 12px;">
             <UserCheck :size="16" />
             <span>
-              Docente instructor del grupo: <strong>{{ activeTeacherForGroup.nombre }} {{ activeTeacherForGroup.apellidoPaterno || '' }}</strong>
-              <template v-if="activeTeacherForGroup.especialidad"> &bull; {{ activeTeacherForGroup.especialidad }}</template>
+              {{ activeTeachersForGroup.length === 1 ? 'Docente a cargo:' : 'Docentes a cargo:' }}
+              <strong>{{ activeTeachersForGroup.map(formatTeacherName).join(', ') }}</strong>
             </span>
           </div>
 
-          <div class="schedule-batch-container">
+          <!-- Existing schedules reference box -->
+          <div v-if="existingGroupSchedules.length > 0" class="existing-schedules-ref">
+            <div class="existing-ref-header">
+              <CalendarDays :size="14" />
+              <span>Horarios actuales de este grupo ({{ existingGroupSchedules.length }}):</span>
+            </div>
+            <div class="existing-ref-chips">
+              <span
+                v-for="item in existingGroupSchedules"
+                :key="item.id"
+                class="existing-ref-chip"
+                :class="{ 'is-editing': isEditMode && Number(item.id) === Number(editForm.id) }"
+              >
+                <strong>{{ formatDayLabel(item.dia) }}:</strong>
+                {{ formatTimeHM(item.horaInicio) }} - {{ formatTimeHM(item.horaFin) }}
+                <em v-if="isEditMode && Number(item.id) === Number(editForm.id)" class="editing-pill-tag">Editando</em>
+              </span>
+            </div>
+          </div>
+
+          <!-- MODE: EDIT SINGLE SCHEDULE -->
+          <div v-if="isEditMode" class="schedule-slot-card">
+            <div class="slot-card-header">
+              <div class="slot-badge">
+                <Pencil :size="14" />
+                <span>Sesión #{{ editForm.id }}</span>
+              </div>
+            </div>
+
+            <div class="slot-days-selector">
+              <label>Día de la sesión *</label>
+              <div class="days-pills-row">
+                <button
+                  v-for="d in weekDaysList"
+                  :key="d.key"
+                  type="button"
+                  class="day-pill-btn"
+                  :class="{
+                    active: editForm.dia === d.key,
+                    selected: editForm.dia === d.key
+                  }"
+                  @click="editForm.dia = d.key"
+                >
+                  <span class="pill-day-label">{{ d.short }}</span>
+                  <span class="pill-day-full">{{ d.label }}</span>
+                  <span v-if="editForm.dia === d.key" class="pill-check-indicator"><Check :size="11" :stroke-width="3" /></span>
+                </button>
+              </div>
+              <span v-if="errors.edit_dia" class="error-text">{{ errors.edit_dia }}</span>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="field">
+                <label>Hora de Inicio *</label>
+                <input
+                  v-model="editForm.horaInicio"
+                  type="time"
+                  :class="{ 'has-error': errors.edit_inicio }"
+                />
+                <span v-if="errors.edit_inicio" class="error-text">{{ errors.edit_inicio }}</span>
+              </div>
+
+              <div class="field">
+                <label>Hora de Fin *</label>
+                <input
+                  v-model="editForm.horaFin"
+                  type="time"
+                  :class="{ 'has-error': errors.edit_fin }"
+                />
+                <span v-if="errors.edit_fin" class="error-text">{{ errors.edit_fin }}</span>
+              </div>
+            </div>
+
+            <div v-if="errors.edit_conflict" class="field" style="margin-top: 6px;">
+              <div class="schedule-conflict-alert" role="alert">
+                <AlertCircle :size="16" style="flex-shrink: 0; margin-top: 1px;" />
+                <span>{{ errors.edit_conflict }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- MODE: CREATE BATCH SCHEDULES -->
+          <div v-else class="schedule-batch-container">
             <div
               v-for="(slot, idx) in form.slots"
               :key="idx"
@@ -302,7 +570,6 @@ function handleSubmit() {
                 </button>
               </div>
 
-              <!-- Presets chips -->
               <div class="slot-presets">
                 <span class="preset-label">Atajos rápidos:</span>
                 <button
@@ -347,7 +614,6 @@ function handleSubmit() {
                 </button>
               </div>
 
-              <!-- Day selector pills -->
               <div class="slot-days-selector">
                 <label>Días de este bloque (haz clic para marcar/desmarcar):</label>
                 <div class="days-pills-row">
@@ -374,7 +640,6 @@ function handleSubmit() {
                 >{{ errors[`slot_${idx}_dias`] }}</span>
               </div>
 
-              <!-- Time Inputs -->
               <div class="form-grid-2">
                 <div class="field">
                   <label>Hora de Inicio *</label>
@@ -403,20 +668,18 @@ function handleSubmit() {
                 </div>
               </div>
 
-              <!-- Conflict error indicator -->
               <div
                 v-if="errors[`slot_${idx}_conflict`]"
                 class="field"
                 style="margin-top: 6px;"
               >
-                <div style="background: #fef2f2; border: 1px solid #fca5a5; color: #b91c1c; padding: 8px 12px; border-radius: 6px; font-size: 12px; display: flex; align-items: flex-start; gap: 8px;">
+                <div class="schedule-conflict-alert" role="alert">
                   <AlertCircle :size="16" style="flex-shrink: 0; margin-top: 1px;" />
                   <span>{{ errors[`slot_${idx}_conflict`] }}</span>
                 </div>
               </div>
             </div>
 
-            <!-- Add another slot button & summary -->
             <div class="schedule-batch-footer">
               <button
                 type="button"
@@ -450,10 +713,88 @@ function handleSubmit() {
             class="btn-primary"
             :disabled="isSaving"
           >
-            {{ isSaving ? 'Guardando...' : 'Guardar Todos los Horarios' }}
+            {{ isSaving ? 'Guardando...' : (isEditMode ? 'Guardar Cambios' : 'Guardar Todos los Horarios') }}
           </button>
         </div>
       </form>
     </div>
   </div>
 </template>
+
+<style scoped>
+.modal-title-flex {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.existing-schedules-ref {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-subtle, #f8fafc);
+  border: 1px solid var(--border-color, #e2e8f0);
+}
+
+.existing-ref-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary, #475569);
+  margin-bottom: 8px;
+}
+
+.existing-ref-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.existing-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--surface-bg, #ffffff);
+  border: 1px solid var(--border-color, #cbd5e1);
+  font-size: 11.5px;
+  color: var(--text-primary, #1e293b);
+}
+
+.existing-ref-chip.is-editing {
+  background: var(--accent-soft-bg, #eef2ff);
+  border-color: var(--accent-primary, #4f46e5);
+  color: var(--accent-soft-text, #3730a3);
+}
+
+.editing-pill-tag {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-primary, #4f46e5);
+  color: #ffffff;
+}
+
+.schedule-conflict-alert {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #dc2626;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+:global([data-theme="dark"]) .schedule-conflict-alert {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fca5a5;
+}
+</style>

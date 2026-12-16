@@ -16,6 +16,7 @@ import CasaCulturaAPI.feature.pagos.dto.response.PagoResponse;
 import CasaCulturaAPI.feature.pagos.repository.PagoRepository;
 import CasaCulturaAPI.feature.pagos.service.PagoNotificationService;
 import CasaCulturaAPI.shared.entity.*;
+import CasaCulturaAPI.shared.util.ScheduleFormatUtils;
 import CasaCulturaAPI.shared.util.WorkshopBillingUtils;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -133,11 +134,15 @@ public class EnrollmentServiceImpl implements EnrollmentService {
                 if (nuevo.getDia().equals(existente.getDia())) {
                     if (nuevo.getHoraInicio().isBefore(existente.getHoraFin()) && nuevo.getHoraFin().isAfter(existente.getHoraInicio())) {
                         throw new IllegalArgumentException(String.format(
-                                "Conflicto de horario (Regla de negocio 2): El taller '%s' (%s %s - %s) se empalma con el taller '%s' (%s %s - %s) en el que el alumno ya está inscrito.",
+                                "Conflicto de horario (Regla de negocio 2): El grupo '%s' (%s %s - %s) se empalma con el grupo '%s' (%s %s - %s) en el que el alumno ya está inscrito.",
                                 nuevoGrupo.getNombreGrupo(),
-                                nuevo.getDia(), nuevo.getHoraInicio(), nuevo.getHoraFin(),
+                                ScheduleFormatUtils.formatDiaEs(nuevo.getDia()),
+                                ScheduleFormatUtils.formatHora(nuevo.getHoraInicio()),
+                                ScheduleFormatUtils.formatHora(nuevo.getHoraFin()),
                                 existente.getGrupo().getNombreGrupo(),
-                                existente.getDia(), existente.getHoraInicio(), existente.getHoraFin()
+                                ScheduleFormatUtils.formatDiaEs(existente.getDia()),
+                                ScheduleFormatUtils.formatHora(existente.getHoraInicio()),
+                                ScheduleFormatUtils.formatHora(existente.getHoraFin())
                         ));
                     }
                 }
