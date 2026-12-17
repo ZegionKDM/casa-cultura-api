@@ -5,6 +5,7 @@ import UserConfigSettings from '../../../components/common/UserConfigSettings.vu
 import { clearStoredSession } from '../../../services/apiService'
 import { getStudentDashboard } from '../../../services/studentService'
 import { resolveMediaUrl } from '../../../utils/mediaUrl.js'
+import { getCurrentMexicoYear } from '../../../utils/academicCycle.js'
 import { useRouter } from 'vue-router'
 import QRCode from 'qrcode'
 import {
@@ -29,6 +30,7 @@ import {
 } from 'lucide-vue-next'
 
 const router = useRouter()
+const currentYear = getCurrentMexicoYear()
 const activeView = ref('resumen')
 const dashboard = ref(null)
 const errorMessage = ref('')
@@ -246,7 +248,7 @@ const currentDateFormatted = computed(() => {
             </div>
             <div v-else class="visual-badge">
               <Award :size="46" class="award-icon" />
-              <span>Ciclo 2026</span>
+              <span>Ciclo {{ currentYear }}</span>
             </div>
           </div>
         </div>

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   BarChart3,
@@ -10,30 +10,112 @@ import {
   CheckCircle2,
   Clock,
   AlertTriangle,
-  Download,
+  FileDown,
   ArrowRight,
-  TrendingUp,
-  BookOpen
+  History
 } from 'lucide-vue-next'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
 import { getAttendanceReport } from '../../../services/superAdminService.js'
+import FinancialChartsSection from '../../../components/common/FinancialChartsSection.vue'
+import {
+  buildPeriodWindow,
+  computeFinancialSnapshot,
+  filterAttendancesByWindow,
+  getAvailableYears
+} from '../../../utils/financialAnalytics.js'
+import { getCurrentMexicoYear } from '../../../utils/academicCycle.js'
+import { downloadInstitutionalReportPdf } from '../../../utils/pdfReportBuilder.js'
+
+const props = defineProps({
+  referenceDate: {
+    type: Date,
+    default: null
+  }
+})
 
 const router = useRouter()
-const { data, showToast, exportToCsv } = useAdminData()
+const { data, showToast, loadAllData } = useAdminData()
 
-const currentYr = new Date().getFullYear()
+const effectiveReferenceDate = computed(() => props.referenceDate || new Date())
+const currentYr = computed(() => getCurrentMexicoYear(effectiveReferenceDate.value))
+
+const periodMode = ref('LAST_12_MONTHS') // 'LAST_12_MONTHS' | 'YEAR'
+const selectedYear = ref(currentYr.value)
+const isCustomDateRange = ref(false)
+
+const initialWindow = buildPeriodWindow({
+  mode: 'LAST_12_MONTHS',
+  referenceDate: props.referenceDate || new Date()
+})
+
 const reportDates = reactive({
-  from: `${currentYr}-01-01`,
-  to: new Date().toISOString().slice(0, 10)
+  from: initialWindow.from,
+  to: initialWindow.to
 })
 
 const reportData = ref(null)
 const isReportLoading = ref(false)
+const isExportingPdf = ref(false)
 
-// Calculate overall attendance stats directly from loaded real data
-const overallAttendanceStats = computed(() => {
-  const all = data.asistencias || []
-  const total = all.length
+const availableYears = computed(() =>
+  getAvailableYears({
+    pagos: data.pagos || [],
+    asistencias: data.asistencias || [],
+    referenceDate: effectiveReferenceDate.value
+  })
+)
+
+watch(
+  availableYears,
+  (years) => {
+    if (years.length > 0 && !years.includes(Number(selectedYear.value))) {
+      selectedYear.value = years[0]
+    }
+  },
+  { immediate: true }
+)
+
+const activePeriodWindow = computed(() =>
+  buildPeriodWindow({
+    mode: periodMode.value,
+    selectedYear: selectedYear.value,
+    referenceDate: effectiveReferenceDate.value
+  })
+)
+
+const activePeriodLabel = computed(() => {
+  if (isCustomDateRange.value) {
+    return `Periodo personalizado (${reportDates.from} a ${reportDates.to})`
+  }
+  return activePeriodWindow.value.label
+})
+
+const activePeriodSlug = computed(() => {
+  if (isCustomDateRange.value) {
+    return `rango_${reportDates.from}_a_${reportDates.to}`
+  }
+  return periodMode.value === 'YEAR'
+    ? `historico_${selectedYear.value}`
+    : 'ultimos_12_meses'
+})
+
+// Financial snapshot synced with active period mode / historical year
+const financialSnapshot = computed(() =>
+  computeFinancialSnapshot({
+    cursos: data.cursos || [],
+    ofertas: data.ofertas || [],
+    grupos: data.grupos || [],
+    inscripciones: data.inscripciones || [],
+    pagos: data.pagos || [],
+    mode: periodMode.value,
+    selectedYear: selectedYear.value,
+    referenceDate: effectiveReferenceDate.value
+  })
+)
+
+function buildAttendanceSummary(list) {
+  const safeList = Array.isArray(list) ? list : []
+  const total = safeList.length
   if (total === 0) {
     return {
       total: 0,
@@ -46,9 +128,9 @@ const overallAttendanceStats = computed(() => {
     }
   }
 
-  const presentes = all.filter(a => a.estado === 'PRESENTE').length
-  const retardos = all.filter(a => a.estado === 'RETARDO').length
-  const faltas = all.filter(a => a.estado === 'FALTA' || a.estado === 'INACTIVO').length
+  const presentes = safeList.filter(a => a.estado === 'PRESENTE').length
+  const retardos = safeList.filter(a => a.estado === 'RETARDO').length
+  const faltas = safeList.filter(a => a.estado === 'FALTA' || a.estado === 'AUSENTE' || a.estado === 'INACTIVO').length
 
   const presentesPct = Math.round((presentes / total) * 100)
   const retardosPct = Math.round((retardos / total) * 100)
@@ -63,11 +145,24 @@ const overallAttendanceStats = computed(() => {
     retardosPct,
     faltasPct
   }
-})
+}
 
-// Current active metrics (either from custom range API call or general dataset)
+// Overall attendance stats (all loaded records) for Global Indicator card
+const overallAttendanceStats = computed(() => buildAttendanceSummary(data.asistencias || []))
+
+// Attendances strictly filtered to the active report date range (prevents mixing years!)
+const periodAttendances = computed(() =>
+  filterAttendancesByWindow(data.asistencias || [], {
+    from: reportDates.from,
+    to: reportDates.to
+  })
+)
+
+const periodAttendanceStats = computed(() => buildAttendanceSummary(periodAttendances.value))
+
+// Current active metrics (from backend range API or period-filtered local dataset)
 const activeMetrics = computed(() => {
-  if (reportData.value) {
+  if (reportData.value && typeof reportData.value.total === 'number') {
     const tot = reportData.value.total || 0
     const pres = reportData.value.presentes || 0
     const ret = reportData.value.retardos || 0
@@ -90,27 +185,33 @@ const activeMetrics = computed(() => {
   }
 
   return {
-    isCustom: false,
-    ...overallAttendanceStats.value
+    isCustom: true,
+    ...periodAttendanceStats.value
   }
 })
 
-// Attendance by Workshop
+// Attendance by Workshop strictly filtered to the active period window
 const attendanceByWorkshop = computed(() => {
-  if (!data.cursos || data.cursos.length === 0 || !data.asistencias || data.asistencias.length === 0) return []
+  const cursos = data.cursos || []
+  const filteredAtt = periodAttendances.value
+  if (cursos.length === 0 || filteredAtt.length === 0) return []
 
-  return data.cursos.map(c => {
+  return cursos.map(c => {
     const ofertaIds = (data.ofertas || []).filter(o => o.cursoId === c.id).map(o => o.id)
-    const groupIds = (data.grupos || []).filter(g => (g.ofertaId && ofertaIds.includes(g.ofertaId)) || g.cursoId === c.id || g.nombreCurso === c.nombre).map(g => g.id)
-    const enrollmentIds = (data.inscripciones || []).filter(i => groupIds.includes(i.grupoId)).map(i => i.id)
+    const groupIds = (data.grupos || [])
+      .filter(g => (g.ofertaId && ofertaIds.includes(g.ofertaId)) || g.cursoId === c.id || g.nombreCurso === c.nombre)
+      .map(g => g.id)
+    const enrollmentIds = (data.inscripciones || [])
+      .filter(i => groupIds.includes(i.grupoId))
+      .map(i => i.id)
 
-    const workshopAttendances = data.asistencias.filter(a => enrollmentIds.includes(a.inscripcionId))
+    const workshopAttendances = filteredAtt.filter(a => enrollmentIds.includes(a.inscripcionId))
     const total = workshopAttendances.length
     const presentCount = workshopAttendances.filter(a => a.estado === 'PRESENTE').length
     const lateCount = workshopAttendances.filter(a => a.estado === 'RETARDO').length
-    const absentCount = workshopAttendances.filter(a => a.estado === 'FALTA' || a.estado === 'INACTIVO').length
+    const absentCount = workshopAttendances.filter(a => a.estado === 'FALTA' || a.estado === 'AUSENTE' || a.estado === 'INACTIVO').length
 
-    const rate = total > 0 ? Math.round(((presentCount + (lateCount * 0.5)) / total) * 100) : 100
+    const rate = total > 0 ? Math.round(((presentCount + (lateCount * 0.5)) / total) * 100) : 0
 
     return {
       id: c.id,
@@ -124,33 +225,89 @@ const attendanceByWorkshop = computed(() => {
   }).sort((a, b) => b.total - a.total)
 })
 
-async function fetchReport() {
+function selectRolling12Months() {
+  periodMode.value = 'LAST_12_MONTHS'
+  isCustomDateRange.value = false
+  const win = buildPeriodWindow({
+    mode: 'LAST_12_MONTHS',
+    referenceDate: effectiveReferenceDate.value
+  })
+  reportDates.from = win.from
+  reportDates.to = win.to
+  fetchReport(false)
+}
+
+function selectHistoricalYear(yearValue) {
+  const yr = Number(yearValue)
+  if (!Number.isFinite(yr)) return
+  selectedYear.value = yr
+  periodMode.value = 'YEAR'
+  isCustomDateRange.value = false
+  const win = buildPeriodWindow({
+    mode: 'YEAR',
+    selectedYear: yr,
+    referenceDate: effectiveReferenceDate.value
+  })
+  reportDates.from = win.from
+  reportDates.to = win.to
+  fetchReport(false)
+}
+
+function onManualDateInput() {
+  isCustomDateRange.value = true
+}
+
+async function fetchReport(notifyUser = false) {
   isReportLoading.value = true
   try {
     reportData.value = await getAttendanceReport(reportDates.from, reportDates.to)
-    showToast('Reporte analítico generado con éxito.')
+    if (notifyUser) {
+      showToast('Reporte analítico actualizado con éxito.')
+    }
   } catch (err) {
-    showToast(err.message || 'Error al consultar reporte del servidor', 'error')
+    reportData.value = null
+    if (notifyUser) {
+      showToast(err.message || 'Error al consultar reporte del servidor', 'error')
+    }
   } finally {
     isReportLoading.value = false
   }
 }
 
-function handleExportAttendanceReport() {
-  const rows = attendanceByWorkshop.value.map(w => ({
-    Taller: w.nombre,
-    Total_Registros: w.total,
-    Asistencias: w.presentCount,
-    Retardos: w.lateCount,
-    Faltas: w.absentCount,
-    Tasa_Asistencia_Pct: `${w.rate}%`
-  }))
-  exportToCsv('reporte_asistencias_talleres', rows)
+function handleExportPdfReport() {
+  isExportingPdf.value = true
+  try {
+    downloadInstitutionalReportPdf({
+      periodLabel: activePeriodLabel.value,
+      periodSlug: activePeriodSlug.value,
+      from: reportDates.from,
+      to: reportDates.to,
+      generatedAt: effectiveReferenceDate.value,
+      globalIndicators: {
+        alumnosCount: (data.alumnos || []).length,
+        cursosCount: (data.cursos || []).length,
+        gruposCount: (data.grupos || []).length,
+        asistenciasCount: (data.asistencias || []).length,
+        presentesPct: overallAttendanceStats.value.presentesPct,
+        docentesCount: (data.docentes || []).length
+      },
+      attendanceMetrics: activeMetrics.value,
+      attendanceByWorkshop: attendanceByWorkshop.value,
+      financial: financialSnapshot.value
+    })
+    showToast('Informe institucional en PDF generado y descargado correctamente.')
+  } catch (err) {
+    showToast(err.message || 'No se pudo generar el informe PDF', 'error')
+  } finally {
+    isExportingPdf.value = false
+  }
 }
 
-onMounted(() => {
-  // Try fetching current year report from backend on load
-  fetchReport()
+onMounted(async () => {
+  if (!(data.cursos || []).length && !(data.pagos || []).length) {
+    await loadAllData()
+  }
+  await fetchReport(false)
 })
 </script>
 
@@ -169,14 +326,72 @@ onMounted(() => {
       </div>
 
       <div class="header-actions-group">
-        <button class="secondary-button" @click="handleExportAttendanceReport">
-          <Download :size="16" />
-          Exportar Informe
+        <button
+          type="button"
+          class="secondary-button"
+          data-testid="export-pdf-report-btn"
+          :disabled="isExportingPdf"
+          @click="handleExportPdfReport"
+        >
+          <FileDown :size="16" />
+          {{ isExportingPdf ? 'Generando PDF...' : 'Exportar Informe' }}
         </button>
       </div>
     </div>
 
     <div class="special-panel">
+      <!-- SELECTOR DE PERIODO: ÚLTIMOS 12 MESES vs HISTÓRICO POR AÑO -->
+      <div class="reports-period-bar" role="region" aria-label="Selector de periodo de reportes">
+        <div class="reports-period-meta">
+          <span class="period-pill-badge">
+            <History v-if="periodMode === 'YEAR'" :size="13" />
+            <Calendar v-else :size="13" />
+            {{ activePeriodLabel }}
+          </span>
+          <small>Las gráficas financieras, asistencias y la exportación PDF reflejan exactamente este periodo.</small>
+        </div>
+
+        <div class="reports-period-controls">
+          <div class="period-segmented-control" role="group" aria-label="Modo de periodo de reportes">
+            <button
+              type="button"
+              class="period-seg-btn"
+              :class="{ active: periodMode === 'LAST_12_MONTHS' && !isCustomDateRange }"
+              :aria-pressed="periodMode === 'LAST_12_MONTHS' && !isCustomDateRange"
+              data-testid="reports-mode-rolling"
+              @click="selectRolling12Months"
+            >
+              Últimos 12 meses
+            </button>
+            <button
+              type="button"
+              class="period-seg-btn"
+              :class="{ active: periodMode === 'YEAR' && !isCustomDateRange }"
+              :aria-pressed="periodMode === 'YEAR' && !isCustomDateRange"
+              data-testid="reports-mode-historical"
+              @click="selectHistoricalYear(selectedYear)"
+            >
+              Histórico por Año
+            </button>
+          </div>
+
+          <label class="historical-year-select-wrap">
+            <span class="historical-year-label">Año:</span>
+            <select
+              class="historical-year-select"
+              data-testid="reports-year-select"
+              :value="selectedYear"
+              aria-label="Seleccionar año histórico"
+              @change="selectHistoricalYear($event.target.value)"
+            >
+              <option v-for="yr in availableYears" :key="yr" :value="yr">
+                {{ yr }}
+              </option>
+            </select>
+          </label>
+        </div>
+      </div>
+
       <h2>Indicadores Globales de la Institución</h2>
       <p>Supervisión consolidada de los principales registros y expedientes escolares.</p>
 
@@ -233,6 +448,7 @@ onMounted(() => {
             <input
               v-model="reportDates.from"
               type="date"
+              @change="onManualDateInput"
             />
           </div>
           <div class="date-field">
@@ -240,6 +456,7 @@ onMounted(() => {
             <input
               v-model="reportDates.to"
               type="date"
+              @change="onManualDateInput"
             />
           </div>
           <button
@@ -380,18 +597,141 @@ onMounted(() => {
               </tr>
               <tr v-if="attendanceByWorkshop.length === 0">
                 <td colspan="6" class="empty-table-cell">
-                  No se tienen registros de asistencia asociados a los talleres.
+                  No se tienen registros de asistencia asociados a los talleres en el periodo seleccionado.
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
+
+      <!-- ANÁLISIS FINANCIERO Y GRÁFICAS DE COBROS DEL PERIODO -->
+      <div class="financial-reports-section">
+        <div class="section-title-row">
+          <div>
+            <h3>Resumen Financiero y Gráficas de Cobros</h3>
+            <p>Ingresos por taller, recaudación mensual y estado de cobros para {{ activePeriodLabel }}.</p>
+          </div>
+        </div>
+
+        <FinancialChartsSection
+          v-model:period-mode="periodMode"
+          v-model:selected-year="selectedYear"
+          :cursos="data.cursos || []"
+          :ofertas="data.ofertas || []"
+          :grupos="data.grupos || []"
+          :inscripciones="data.inscripciones || []"
+          :pagos="data.pagos || []"
+          :show-period-selector="false"
+          :reference-date="effectiveReferenceDate"
+        />
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+.reports-period-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  margin-bottom: 20px;
+  border-radius: 14px;
+  background: var(--app-surface-muted, #f8fafc);
+  border: 1px solid var(--app-border, #e2e8f0);
+}
+
+.reports-period-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.period-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--app-accent, #6366f1) 12%, transparent);
+  color: var(--app-accent, #4338ca);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.reports-period-meta small {
+  font-size: 11.5px;
+  color: var(--app-muted, #64748b);
+}
+
+.reports-period-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.period-segmented-control {
+  display: inline-flex;
+  background: var(--app-surface, #ffffff);
+  border: 1px solid var(--app-border, #dbe2ec);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.period-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--app-muted, #475569);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.period-seg-btn.active {
+  background: var(--app-accent, #4f46e5);
+  color: #ffffff;
+}
+
+.historical-year-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--app-muted, #475569);
+}
+
+.historical-year-select {
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--app-border, #cbd5e1);
+  background: var(--app-surface, #ffffff);
+  color: var(--app-text, #0f172a);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+}
+
+.historical-year-select:focus {
+  border-color: var(--app-accent, #4f46e5);
+}
+
+.financial-reports-section {
+  margin-top: 24px;
+  padding-top: 22px;
+  border-top: 1px solid var(--app-border, #edf0f4);
+}
+
 .special-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -470,7 +810,7 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 
 .special-card button:hover {

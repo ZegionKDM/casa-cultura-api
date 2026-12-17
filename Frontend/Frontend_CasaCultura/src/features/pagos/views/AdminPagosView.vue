@@ -14,10 +14,14 @@ import {
   Sun,
   Mail,
   Loader2,
-  ShieldCheck
+  ShieldCheck,
+  BarChart3,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-vue-next'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
 import { confirmAction } from '../../../composables/useConfirmDialog.js'
+import FinancialChartsSection from '../../../components/common/FinancialChartsSection.vue'
 import PagoStatsBanner from '../components/PagoStatsBanner.vue'
 import PagoTable from '../components/PagoTable.vue'
 import InscripcionPagoTable from '../components/InscripcionPagoTable.vue'
@@ -55,6 +59,7 @@ onMounted(() => {
 })
 
 const search = ref('')
+const showFinancialCharts = ref(true)
 const isNotifying = ref(false)
 const notifyingEnrollmentId = ref(null)
 const notifyingPaymentId = ref(null)
@@ -470,6 +475,38 @@ function handleExport() {
     <!-- Payments Stats Banner -->
     <PagoStatsBanner :stats="paymentsStats" />
 
+    <!-- Gráficas Financieras Reutilizadas (Últimos 12 meses + Histórico por Año) -->
+    <section class="pagos-analytics-section" aria-label="Análisis gráfico de cobros">
+      <div class="pagos-analytics-header">
+        <div class="pagos-analytics-title">
+          <BarChart3 :size="17" />
+          <div>
+            <h2>Análisis Financiero de Cobros</h2>
+            <p>Ingresos por taller, recaudación mensual y estado de cobros.</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="pagos-analytics-toggle"
+          @click="showFinancialCharts = !showFinancialCharts"
+        >
+          <ChevronUp v-if="showFinancialCharts" :size="15" />
+          <ChevronDown v-else :size="15" />
+          <span>{{ showFinancialCharts ? 'Ocultar gráficas' : 'Mostrar gráficas' }}</span>
+        </button>
+      </div>
+
+      <FinancialChartsSection
+        v-if="showFinancialCharts"
+        :cursos="data.cursos || []"
+        :ofertas="data.ofertas || []"
+        :grupos="data.grupos || []"
+        :inscripciones="data.inscripciones || []"
+        :pagos="data.pagos || []"
+        compact
+      />
+    </section>
+
     <!-- 3 APARTADOS NAVIGATION TABS -->
     <div class="payments-tabs-nav">
       <!-- Apartado 1: Pendientes y Adeudos -->
@@ -686,3 +723,60 @@ function handleExport() {
     />
   </div>
 </template>
+
+<style scoped>
+.pagos-analytics-section {
+  margin: 16px 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pagos-analytics-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pagos-analytics-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--app-accent, #6366f1);
+}
+
+.pagos-analytics-title h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--app-text, #0f172a);
+}
+
+.pagos-analytics-title p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--app-muted, #64748b);
+}
+
+.pagos-analytics-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--app-border, #e2e8f0);
+  background: var(--app-surface, #ffffff);
+  color: var(--app-text, #334155);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.16s ease, color 0.16s ease;
+}
+
+.pagos-analytics-toggle:hover {
+  border-color: var(--app-accent, #6366f1);
+  color: var(--app-accent, #6366f1);
+}
+</style>

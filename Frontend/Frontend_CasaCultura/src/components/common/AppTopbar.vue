@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { Menu, Home, Maximize, Minimize, Sparkles, LogOut } from 'lucide-vue-next'
+import { getDynamicCicloEscolarLabel } from '../../utils/academicCycle.js'
 
 const props = defineProps({
   title: {
@@ -41,7 +42,7 @@ const props = defineProps({
   },
   cycleLabel: {
     type: String,
-    default: 'Ciclo Escolar 2026'
+    default: () => getDynamicCicloEscolarLabel()
   },
   showFullscreen: {
     type: Boolean,

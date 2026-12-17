@@ -24,8 +24,11 @@ import {
 import StatCard from '../components/StatCard.vue'
 import DashboardModuleTabs from '../../../components/common/DashboardModuleTabs.vue'
 import DashboardPreviewPanel from '../../../components/common/DashboardPreviewPanel.vue'
+import FinancialChartsSection from '../../../components/common/FinancialChartsSection.vue'
 import { useAdminData } from '../../admin/composables/useAdminData.js'
 import { resolvePaymentAmount } from '../../../utils/workshopBilling.js'
+import { getCurrentMexicoYear } from '../../../utils/academicCycle.js'
+import { computeFinancialSnapshot } from '../../../utils/financialAnalytics.js'
 
 const router = useRouter()
 const { data, loadAllData } = useAdminData()
@@ -33,9 +36,10 @@ const { data, loadAllData } = useAdminData()
 const isLoading = ref(false)
 const errorMessage = ref('')
 const activeTab = ref('resumen')
-const selectedMetric = ref('revenue') // 'revenue' | 'students'
-const hoveredMonth = ref(null)
-const hoveredBar = ref(null)
+
+const currentYear = getCurrentMexicoYear()
+const chartPeriodMode = ref('LAST_12_MONTHS')
+const chartSelectedYear = ref(currentYear)
 
 onMounted(async () => {
   isLoading.value = true
@@ -48,8 +52,6 @@ onMounted(async () => {
     isLoading.value = false
   }
 })
-
-const currentYear = new Date().getFullYear()
 
 function getPaymentAmount(p) {
   return resolvePaymentAmount(p, data.ofertas, data.grupos, data.inscripciones)
@@ -72,12 +74,20 @@ function getInitials(name, surname) {
   return `${(name || 'A')[0]}${(surname || '')[0] || ''}`.toUpperCase()
 }
 
-// 1. STATS CALCULATIONS (REAL BACKEND DATA)
-const totalPaidRevenue = computed(() => {
-  return (data.pagos || [])
-    .filter(p => p.estado === 'PAGADO')
-    .reduce((acc, p) => acc + getPaymentAmount(p), 0)
-})
+// 1. STATS & FINANCIAL SNAPSHOT (REAL BACKEND DATA, DEFAULT LAST 12 MONTHS)
+const financialSnapshot = computed(() =>
+  computeFinancialSnapshot({
+    cursos: data.cursos || [],
+    ofertas: data.ofertas || [],
+    grupos: data.grupos || [],
+    inscripciones: data.inscripciones || [],
+    pagos: data.pagos || [],
+    mode: chartPeriodMode.value,
+    selectedYear: chartSelectedYear.value
+  })
+)
+
+const totalPaidRevenue = computed(() => financialSnapshot.value.totalPaidRevenue)
 
 const activeEnrollmentsCount = computed(() =>
   (data.inscripciones || []).filter(i => i.estado === 'ACTIVA' || !i.estado).length
@@ -140,161 +150,17 @@ const stats = computed(() => {
     {
       title: 'Ingresos Totales',
       value: formatCurrency(totalPaidRevenue.value),
-      subtitle: `Año ${currentYear}`,
+      subtitle: financialSnapshot.value.window.shortLabel,
       icon: DollarSign,
       color: '#ef4444'
     }
   ]
 })
 
-// 2. REAL BAR CHART DATA: Revenue / Students by Workshop
-const workshopStats = computed(() => {
-  if (!(data.cursos || []).length) return []
+// 2. WORKSHOP & PAYMENT STATS SYNCED WITH ACTIVE PERIOD WINDOW
+const workshopStats = computed(() => financialSnapshot.value.workshopStats)
 
-  return data.cursos.map(curso => {
-    const ofertaIds = (data.ofertas || [])
-      .filter(o => o.cursoId === curso.id)
-      .map(o => o.id)
-
-    const matchedGroups = (data.grupos || []).filter(
-      g => (g.ofertaId && ofertaIds.includes(g.ofertaId)) || g.cursoId === curso.id || g.nombreCurso === curso.nombre
-    )
-    const groupIds = matchedGroups.map(g => g.id)
-
-    const enrollments = (data.inscripciones || []).filter(ins => groupIds.includes(ins.grupoId))
-    const enrollmentIds = enrollments.map(ins => ins.id)
-
-    const paidPayments = (data.pagos || []).filter(
-      p => enrollmentIds.includes(p.inscripcionId) && p.estado === 'PAGADO'
-    )
-    const revenue = paidPayments.reduce((acc, p) => acc + getPaymentAmount(p), 0)
-
-    return {
-      id: curso.id,
-      nombre: curso.nombre,
-      shortName: curso.nombre.length > 12 ? curso.nombre.slice(0, 10) + '...' : curso.nombre,
-      gruposCount: matchedGroups.length,
-      alumnos: enrollments.length,
-      ingresos: revenue
-    }
-  })
-})
-
-const maxWorkshopValue = computed(() => {
-  if (workshopStats.value.length === 0) return 1
-  const vals = workshopStats.value.map(w => (selectedMetric.value === 'revenue' ? w.ingresos : w.alumnos))
-  const max = Math.max(...vals, 0)
-  return max === 0 ? 1 : max
-})
-
-// 3. REAL LINE CHART: Monthly Payments Breakdown for Current Year
-const monthNames = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
-
-const monthlyPaymentData = computed(() => {
-  const totals = Array(12).fill(0)
-  const counts = Array(12).fill(0)
-
-  ;(data.pagos || []).forEach(p => {
-    const dateStr = p.fechaPago || p.fechaVencimiento
-    if (dateStr) {
-      const d = new Date(dateStr)
-      if (!isNaN(d.getTime())) {
-        const month = d.getMonth()
-        if (month >= 0 && month < 12) {
-          const amt = getPaymentAmount(p)
-          if (p.estado === 'PAGADO') {
-            totals[month] += amt
-          }
-          counts[month] += 1
-        }
-      }
-    }
-  })
-
-  return monthNames.map((name, idx) => ({
-    name,
-    total: totals[idx],
-    count: counts[idx]
-  }))
-})
-
-const maxMonthlyTotal = computed(() => {
-  const vals = monthlyPaymentData.value.map(m => m.total)
-  const max = Math.max(...vals, 0)
-  return max === 0 ? 1000 : max
-})
-
-const linePoints = computed(() => {
-  const width = 500
-  const height = 180
-  const topPadding = 20
-  const bottomPadding = 20
-  const usableHeight = height - topPadding - bottomPadding
-  const step = width / (monthNames.length - 1)
-
-  return monthlyPaymentData.value.map((m, idx) => {
-    const x = Math.round(idx * step)
-    const ratio = m.total / maxMonthlyTotal.value
-    const y = Math.round(height - bottomPadding - ratio * usableHeight)
-    return { x, y, ...m }
-  })
-})
-
-const svgPolylineString = computed(() => linePoints.value.map(p => `${p.x},${p.y}`).join(' '))
-
-const svgAreaString = computed(() => {
-  if (linePoints.value.length === 0) return ''
-  const first = linePoints.value[0]
-  const last = linePoints.value[linePoints.value.length - 1]
-  const points = linePoints.value.map(p => `${p.x},${p.y}`).join(' ')
-  return `${first.x},200 ${points} ${last.x},200`
-})
-
-// 4. REAL DONUT CHART: Payment Status Breakdown
-const paymentDistribution = computed(() => {
-  const pagos = data.pagos || []
-  const total = pagos.length
-  if (total === 0) {
-    return {
-      total: 0,
-      pagados: 0,
-      pendientes: 0,
-      vencidos: 0,
-      pagadosPct: 0,
-      pendientesPct: 0,
-      vencidosPct: 0,
-      conicGradient: 'conic-gradient(#e2e8f0 0% 100%)'
-    }
-  }
-
-  const pagados = pagos.filter(p => p.estado === 'PAGADO').length
-  const pendientes = pagos.filter(p => p.estado === 'PENDIENTE').length
-  const vencidos = pagos.filter(p => p.estado === 'VENCIDO').length
-
-  const pagadosPct = Math.round((pagados / total) * 100)
-  const pendientesPct = Math.round((pendientes / total) * 100)
-  const vencidosPct = Math.max(0, 100 - pagadosPct - pendientesPct)
-
-  const stop1 = pagadosPct
-  const stop2 = pagadosPct + pendientesPct
-
-  const conic = `conic-gradient(
-    #16a34a 0% ${stop1}%,
-    #f59e0b ${stop1}% ${stop2}%,
-    #ef4444 ${stop2}% 100%
-  )`
-
-  return {
-    total,
-    pagados,
-    pendientes,
-    vencidos,
-    pagadosPct,
-    pendientesPct,
-    vencidosPct,
-    conicGradient: conic
-  }
-})
+const paymentDistribution = computed(() => financialSnapshot.value.paymentDistribution)
 
 // 5. TOP WORKSHOPS
 const topTalleres = computed(() => {
@@ -671,165 +537,16 @@ function navigateTo(path) {
         />
       </div>
 
-      <section class="charts-grid compact-charts-grid">
-        <!-- 1. GRÁFICA DE BARRAS POR TALLER -->
-        <div class="panel large-panel">
-          <div class="panel-header">
-            <div>
-              <h3>{{ selectedMetric === 'revenue' ? 'Ingresos por Taller' : 'Alumnos por Taller' }}</h3>
-              <p>Datos reales del catálogo y pagos</p>
-            </div>
-
-            <select v-model="selectedMetric">
-              <option value="revenue">Ingresos ($)</option>
-              <option value="students">Alumnos Inscritos</option>
-            </select>
-          </div>
-
-          <div
-            v-if="workshopStats.length"
-            class="bar-chart compact-bar-chart"
-          >
-            <div
-              v-for="taller in workshopStats"
-              :key="taller.id"
-              class="bar-column"
-              @mouseenter="hoveredBar = taller"
-              @mouseleave="hoveredBar = null"
-            >
-              <div
-                v-if="hoveredBar?.id === taller.id"
-                class="bar-tooltip"
-              >
-                <strong>{{ taller.nombre }}</strong>
-                <span>{{ selectedMetric === 'revenue' ? `$${taller.ingresos.toLocaleString('es-MX')}` : `${taller.alumnos} alumnos` }}</span>
-              </div>
-
-              <div
-                class="bar"
-                :style="{
-                  height: `${Math.max(8, ((selectedMetric === 'revenue' ? taller.ingresos : taller.alumnos) / maxWorkshopValue) * 100)}%`,
-                  backgroundColor: selectedMetric === 'revenue' ? '#6366f1' : '#3b82f6'
-                }"
-              ></div>
-              <span :title="taller.nombre">{{ taller.shortName }}</span>
-            </div>
-          </div>
-
-          <div
-            v-else
-            class="empty-chart"
-          >
-            <BookOpen :size="32" />
-            <p>No hay talleres registrados en el catálogo aún.</p>
-          </div>
-        </div>
-
-        <!-- 2. GRÁFICA DE LÍNEA: PAGOS POR MES -->
-        <div class="panel large-panel">
-          <div class="panel-header">
-            <div>
-              <h3>Pagos por Mes</h3>
-              <p>Recaudación mensual en {{ currentYear }}</p>
-            </div>
-            <span class="chart-tag"><TrendingUp :size="14" /> Real</span>
-          </div>
-
-          <div class="line-chart-container">
-            <svg viewBox="0 0 500 200" class="line-svg">
-              <defs>
-                <linearGradient id="areaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stop-color="#6366f1" stop-opacity="0.35" />
-                  <stop offset="100%" stop-color="#6366f1" stop-opacity="0.0" />
-                </linearGradient>
-              </defs>
-
-              <line x1="0" y1="40" x2="500" y2="40" stroke="#f1f5f9" stroke-dasharray="4" />
-              <line x1="0" y1="100" x2="500" y2="100" stroke="#f1f5f9" stroke-dasharray="4" />
-              <line x1="0" y1="160" x2="500" y2="160" stroke="#f1f5f9" stroke-dasharray="4" />
-
-              <polygon v-if="linePoints.length" :points="svgAreaString" fill="url(#areaGrad)" />
-
-              <polyline
-                v-if="linePoints.length"
-                :points="svgPolylineString"
-                fill="none"
-                stroke="#6366f1"
-                stroke-width="3"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-
-              <circle
-                v-for="pt in linePoints"
-                :key="pt.name"
-                :cx="pt.x"
-                :cy="pt.y"
-                r="5"
-                class="data-circle"
-                :class="{ active: hoveredMonth?.name === pt.name }"
-                @mouseenter="hoveredMonth = pt"
-                @mouseleave="hoveredMonth = null"
-              />
-            </svg>
-
-            <div
-              v-if="hoveredMonth"
-              class="month-tooltip"
-              :style="{ left: `${(hoveredMonth.x / 500) * 100}%` }"
-            >
-              <strong>{{ hoveredMonth.name }}</strong>
-              <span>${{ hoveredMonth.total.toLocaleString('es-MX') }} ({{ hoveredMonth.count }} pagos)</span>
-            </div>
-
-            <div class="months">
-              <span v-for="m in monthNames" :key="m">{{ m }}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 3. DONA DE ESTADO DE PAGOS -->
-        <div class="panel recurrent-panel">
-          <div class="panel-header">
-            <div>
-              <h3>Estado de Cobros</h3>
-              <p>Distribución de pagos</p>
-            </div>
-          </div>
-
-          <div class="donut-section">
-            <div
-              class="donut"
-              :style="{ background: paymentDistribution.conicGradient }"
-            >
-              <div class="donut-center">
-                <strong>{{ paymentDistribution.pagadosPct }}%</strong>
-                <small>Al corriente</small>
-              </div>
-            </div>
-
-            <div class="legend">
-              <div class="legend-row">
-                <span class="dot green"></span>
-                <span>Pagados</span>
-                <strong>{{ paymentDistribution.pagados }} ({{ paymentDistribution.pagadosPct }}%)</strong>
-              </div>
-
-              <div class="legend-row">
-                <span class="dot yellow"></span>
-                <span>Pendientes</span>
-                <strong>{{ paymentDistribution.pendientes }} ({{ paymentDistribution.pendientesPct }}%)</strong>
-              </div>
-
-              <div class="legend-row">
-                <span class="dot red"></span>
-                <span>Vencidos</span>
-                <strong>{{ paymentDistribution.vencidos }} ({{ paymentDistribution.vencidosPct }}%)</strong>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+      <FinancialChartsSection
+        v-model:period-mode="chartPeriodMode"
+        v-model:selected-year="chartSelectedYear"
+        :cursos="data.cursos || []"
+        :ofertas="data.ofertas || []"
+        :grupos="data.grupos || []"
+        :inscripciones="data.inscripciones || []"
+        :pagos="data.pagos || []"
+        compact
+      />
 
       <!-- PULSO COMPACTO DEL DÍA (EVITA SCROLL LARGO; DETALLE EN PESTAÑAS) -->
       <section class="summary-pulse-grid">
